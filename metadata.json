@@ -1,0 +1,8 @@
+{
+  "name": "MarketScale",
+  "description": "Platform AI marketing & content generator untuk UMKM Indonesia. Ubah informasi produk menjadi ide, konten, dan strategi promosi siap pakai.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
