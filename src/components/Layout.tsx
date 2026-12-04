@@ -120,14 +120,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => handleSelectNav('dashboard')}
             aria-label="CreatorScale Dashboard"
-            className="w-[172px] h-[44px] rounded-md overflow-hidden bg-[#1B202C] shrink-0 focus:outline-none"
+            className="flex items-center gap-2.5 min-w-0 shrink-0 focus:outline-none group"
           >
-            <img
-              src={APP_BRANDING.logoUrl}
-              alt="CreatorScale"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-center scale-[1.14]"
-            />
+            <span className="w-9 h-9 rounded-lg overflow-hidden bg-[#151A28] border border-[#2D3548] shrink-0 block">
+              <img
+                src={APP_BRANDING.logoUrl}
+                alt="CreatorScale"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-center scale-[1.35]"
+              />
+            </span>
+            <span className="font-bold text-[17px] tracking-tight text-white whitespace-nowrap">
+              Creator<span className="text-[#3BC2DF]">Scale</span>
+            </span>
           </button>
         ) : (
           <button
@@ -135,13 +140,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
             onClick={() => handleSelectNav('dashboard')}
             title={APP_BRANDING.name}
             aria-label="CreatorScale Dashboard"
-            className="w-8 h-8 rounded-md overflow-hidden bg-[#1B202C] shrink-0"
+            className="w-8 h-8 rounded-lg overflow-hidden bg-[#151A28] border border-[#2D3548] shrink-0"
           >
             <img
               src={APP_BRANDING.logoUrl}
               alt="CreatorScale"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-left scale-[2.45] origin-[40%_50%]"
+              className="w-full h-full object-cover object-center scale-[1.35]"
             />
           </button>
         )}

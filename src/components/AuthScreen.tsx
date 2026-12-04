@@ -144,15 +144,18 @@ export function AuthScreen() {
         <section className="lg:col-span-5 flex flex-col justify-between space-y-8">
           <div className="space-y-6">
             {/* CreatorScale Logo */}
-            <div className="inline-flex items-center">
-              <div className="w-[220px] h-[56px] overflow-hidden rounded-lg">
+            <div className="inline-flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#151A28] border border-[#2ED3F4]/35 shadow-[0_0_24px_rgba(46,211,244,0.2)] shrink-0">
                 <img
                   src={APP_BRANDING.logoUrl}
                   alt="CreatorScale"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center scale-[1.14] mix-blend-lighten"
+                  className="w-full h-full object-cover object-center scale-[1.35]"
                 />
               </div>
+              <span className="text-2xl font-bold text-white tracking-tight">
+                Creator<span className="text-[#2ED3F4]">Scale</span>
+              </span>
             </div>
 
             {/* Hero Headline */}

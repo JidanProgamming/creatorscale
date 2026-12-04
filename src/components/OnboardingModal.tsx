@@ -130,12 +130,12 @@ export function OnboardingModal({ onClose }: { onClose: () => void }) {
       <div className="bg-white border border-[#DCE3EC] rounded-xl max-w-xl w-full overflow-hidden">
         <div className="px-6 py-4 bg-[#1B202C] border-b border-[#2D3548] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#1B202C] border border-[#2D3548] shrink-0">
+            <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#151A28] border border-[#2D3548] shrink-0">
               <img
                 src={APP_BRANDING.logoUrl}
                 alt="CreatorScale"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-left scale-[2.45] origin-[40%_50%]"
+                className="w-full h-full object-cover object-center scale-[1.35]"
               />
             </div>
             <div className="min-w-0">
