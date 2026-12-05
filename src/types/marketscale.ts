@@ -341,6 +341,7 @@ export interface ComposioStatusInfo {
   source: 'server-env' | 'custom-key' | 'none';
   reachable: boolean;
   message: string;
+  effectiveUserId?: string;
 }
 
 export interface ComposioConnectionItem {

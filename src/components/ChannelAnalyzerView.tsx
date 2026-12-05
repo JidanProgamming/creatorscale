@@ -33,8 +33,10 @@ import {
   fetchComposioStatus,
   initiateComposioConnect,
   loadStoredComposioApiKey,
+  loadStoredComposioUserId,
   removeComposioConnection,
   saveStoredComposioApiKey,
+  saveStoredComposioUserId,
   syncComposioChannelAnalysis,
   toBusinessPayload,
   toProductPayload,
@@ -160,6 +162,7 @@ export function ChannelAnalyzerView() {
 
   // Composio Integration State
   const [composioKeyInput, setComposioKeyInput] = useState('');
+  const [composioUserIdInput, setComposioUserIdInput] = useState('');
   const [showComposioKey, setShowComposioKey] = useState(false);
   const [composioStatus, setComposioStatus] = useState<ComposioStatusInfo | null>(null);
   const [connections, setConnections] = useState<ComposioConnectionItem[]>([]);
@@ -203,19 +206,21 @@ export function ChannelAnalyzerView() {
   useEffect(() => {
     if (user?.uid) {
       setComposioKeyInput(loadStoredComposioApiKey(user.uid));
+      setComposioUserIdInput(loadStoredComposioUserId(user.uid));
     }
   }, [user?.uid]);
 
   const refreshComposioData = useCallback(
-    async (keyOverride?: string) => {
+    async (keyOverride?: string, userIdOverride?: string) => {
       if (!user) return;
       const effectiveKey = keyOverride !== undefined ? keyOverride : composioKeyInput;
+      const effectiveCompUserId = userIdOverride !== undefined ? userIdOverride : composioUserIdInput;
       setLoadingComposio(true);
       try {
-        const status = await fetchComposioStatus(effectiveKey);
+        const status = await fetchComposioStatus(effectiveKey, effectiveCompUserId);
         setComposioStatus(status);
         if (status.configured) {
-          const list = await fetchComposioConnections(effectiveKey);
+          const list = await fetchComposioConnections(effectiveKey, effectiveCompUserId);
           setConnections(list);
         } else {
           setConnections([]);
@@ -226,14 +231,18 @@ export function ChannelAnalyzerView() {
         setLoadingComposio(false);
       }
     },
-    [user, composioKeyInput, notify]
+    [user, composioKeyInput, composioUserIdInput, notify]
   );
 
   useEffect(() => {
-    if (activeTab === 'composio' && user) {
-      refreshComposioData();
+    if (activeTab === 'composio' && user?.uid) {
+      const savedKey = loadStoredComposioApiKey(user.uid);
+      const savedCompUid = loadStoredComposioUserId(user.uid);
+      void refreshComposioData(savedKey, savedCompUid);
     }
-  }, [activeTab, user, refreshComposioData]);
+    // Only run when opening the Composio tab or changing user account
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, user?.uid]);
 
   const handleUrlChange = (val: string) => {
     setUrlInput(val);
@@ -409,20 +418,47 @@ export function ChannelAnalyzerView() {
 
   const handleSaveComposioKey = async () => {
     if (!user) return;
-    saveStoredComposioApiKey(user.uid, composioKeyInput);
-    notify('API Key Composio disimpan di browser ini.', 'success');
-    await refreshComposioData(composioKeyInput);
+    const cleanKey = composioKeyInput.trim();
+    const cleanUserId = composioUserIdInput.trim();
+    if (cleanUserId && !/^[a-zA-Z0-9._@:-]{1,128}$/.test(cleanUserId)) {
+      notify(
+        'Format COMPOSIO_USER_ID tidak valid. Gunakan huruf, angka, titik, garis bawah, strip, @, atau titik dua.',
+        'error'
+      );
+      return;
+    }
+    saveStoredComposioApiKey(user.uid, cleanKey);
+    saveStoredComposioUserId(user.uid, cleanUserId);
+    setComposioKeyInput(cleanKey);
+    setComposioUserIdInput(cleanUserId);
+    notify('Kredensial Composio disimpan di browser ini.', 'success');
+    await refreshComposioData(cleanKey, cleanUserId);
   };
 
   const handleClearComposioKey = async () => {
     if (!user) return;
     saveStoredComposioApiKey(user.uid, '');
+    saveStoredComposioUserId(user.uid, '');
     setComposioKeyInput('');
-    notify('API Key Composio lokal dihapus.', 'info');
-    await refreshComposioData('');
+    setComposioUserIdInput('');
+    notify('Kredensial Composio lokal dihapus.', 'info');
+    await refreshComposioData('', '');
   };
 
   const handleConnectToolkit = async (slug: ComposioToolkitSlug) => {
+    if (!user) return;
+    const cleanKey = composioKeyInput.trim();
+    const cleanUserId = composioUserIdInput.trim();
+    if (cleanUserId && !/^[a-zA-Z0-9._@:-]{1,128}$/.test(cleanUserId)) {
+      notify(
+        'Format COMPOSIO_USER_ID tidak valid. Gunakan huruf, angka, titik, garis bawah, strip, @, atau titik dua.',
+        'error'
+      );
+      return;
+    }
+    saveStoredComposioApiKey(user.uid, cleanKey);
+    saveStoredComposioUserId(user.uid, cleanUserId);
+
     setConnectingSlug(slug);
     try {
       const callbackUrl = typeof window !== 'undefined' ? window.location.origin : undefined;
@@ -430,7 +466,8 @@ export function ChannelAnalyzerView() {
         toolkitSlug: slug,
         authConfigId: customAuthConfigId.trim() || undefined,
         callbackUrl,
-        customApiKey: composioKeyInput,
+        customApiKey: cleanKey,
+        customUserId: cleanUserId,
       });
       setPendingAuthLink({
         toolkitSlug: link.toolkitSlug,
@@ -448,7 +485,7 @@ export function ChannelAnalyzerView() {
   const handleDisconnect = async (connId: string) => {
     setDisconnectingConnId(connId);
     try {
-      await removeComposioConnection(connId, composioKeyInput);
+      await removeComposioConnection(connId, composioKeyInput, composioUserIdInput);
       setConnections((prev) => prev.filter((c) => c.id !== connId));
       notify('Koneksi akun Composio diputuskan.', 'info');
     } catch (err) {
@@ -476,6 +513,7 @@ export function ChannelAnalyzerView() {
         product: selectedProduct,
         aiConfig: activeAiConfig,
         customApiKey: composioKeyInput,
+        customUserId: composioUserIdInput,
       });
 
       const a = res.result;
@@ -1154,14 +1192,19 @@ export function ChannelAnalyzerView() {
                       : 'COMPOSIO_API_KEY Belum Dikonfigurasi'}
                   </p>
                   <p>{composioStatus.message}</p>
+                  {composioStatus.effectiveUserId && (
+                    <p className="text-[11px] font-mono opacity-85">
+                      COMPOSIO_USER_ID aktif: {composioStatus.effectiveUserId}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-5">
+              <div className="md:col-span-4">
                 <label className="block text-xs font-semibold text-[#1B2230] mb-1">
-                  Composio API Key Pribadi (Opsional jika server belum diisi)
+                  COMPOSIO_API_KEY
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -1169,7 +1212,7 @@ export function ChannelAnalyzerView() {
                     autoComplete="off"
                     value={composioKeyInput}
                     onChange={(e) => setComposioKeyInput(e.target.value)}
-                    placeholder="cmp_..."
+                    placeholder="cmp_... atau ak_..."
                     className="flex-1 px-3 py-2 text-xs font-mono border border-[#DCE3EC] rounded-lg focus:outline-none focus:border-[#0C7D9B]"
                   />
                   <button
@@ -1182,7 +1225,21 @@ export function ChannelAnalyzerView() {
                 </div>
               </div>
 
-              <div className="md:col-span-4">
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold text-[#1B2230] mb-1">
+                  COMPOSIO_USER_ID
+                </label>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  value={composioUserIdInput}
+                  onChange={(e) => setComposioUserIdInput(e.target.value)}
+                  placeholder={`default atau ${user?.uid || 'user_id'}`}
+                  className="w-full px-3 py-2 text-xs font-mono border border-[#DCE3EC] rounded-lg focus:outline-none focus:border-[#0C7D9B]"
+                />
+              </div>
+
+              <div className="md:col-span-3">
                 <label className="block text-xs font-semibold text-[#1B2230] mb-1">
                   Auth Config ID Khusus (Opsional)
                 </label>
@@ -1195,19 +1252,20 @@ export function ChannelAnalyzerView() {
                 />
               </div>
 
-              <div className="md:col-span-3 flex items-center gap-2">
+              <div className="md:col-span-2 flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={loadingComposio}
                   onClick={handleSaveComposioKey}
-                  className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#0C7D9B] hover:bg-[#09647D] rounded-lg"
+                  className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-[#0C7D9B] hover:bg-[#09647D] rounded-lg disabled:opacity-60"
                 >
-                  Simpan Key
+                  Simpan &amp; Uji
                 </button>
-                {composioKeyInput && (
+                {(composioKeyInput || composioUserIdInput) && (
                   <button
                     type="button"
                     onClick={handleClearComposioKey}
-                    className="px-3 py-2 text-xs font-medium text-[#5A667A] border border-[#DCE3EC] rounded-lg hover:text-red-600"
+                    className="px-2.5 py-2 text-xs font-medium text-[#5A667A] border border-[#DCE3EC] rounded-lg hover:text-red-600"
                   >
                     Hapus
                   </button>
@@ -1224,7 +1282,7 @@ export function ChannelAnalyzerView() {
                   Tautan Otorisasi {pendingAuthLink.toolkitSlug.toUpperCase()} Siap
                 </h3>
                 <p className="text-xs text-[#5A667A]">
-                  Klik tombol di samping untuk menyelesaikan login OAuth Composio pada tab baru, lalu tekan tombol Periksa Koneksi.
+                  Klik tombol di samping untuk menyelesaikan login OAuth Composio pada tab baru, lalu tekan tombol Saya Sudah Selesai.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1241,7 +1299,7 @@ export function ChannelAnalyzerView() {
                   type="button"
                   onClick={() => {
                     setPendingAuthLink(null);
-                    refreshComposioData();
+                    void refreshComposioData();
                   }}
                   className="px-3 py-2 text-xs font-semibold text-[#09647D] bg-white border border-[#0C7D9B] rounded-lg"
                 >
@@ -1260,6 +1318,7 @@ export function ChannelAnalyzerView() {
                 const activeCount = connections.filter(
                   (c) => c.toolkitSlug.toLowerCase() === tk.slug && c.status.toUpperCase() === 'ACTIVE'
                 ).length;
+                const canAttemptConnect = Boolean(composioKeyInput.trim()) || Boolean(composioStatus?.configured);
                 return (
                   <div
                     key={tk.slug}
@@ -1278,7 +1337,7 @@ export function ChannelAnalyzerView() {
                     </div>
                     <button
                       type="button"
-                      disabled={isConnecting || !composioStatus?.configured}
+                      disabled={isConnecting || !canAttemptConnect}
                       onClick={() => handleConnectToolkit(tk.slug)}
                       className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0C7D9B] hover:bg-[#09647D] rounded-lg disabled:opacity-50"
                     >

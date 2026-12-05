@@ -1352,14 +1352,28 @@ function readComposioHeaderKey(req: Request): string {
   return typeof headerVal === 'string' ? headerVal.trim() : '';
 }
 
+function readComposioHeaderUserId(req: Request): string {
+  const headerVal = req.headers['x-composio-user-id'];
+  return typeof headerVal === 'string' ? headerVal.trim() : '';
+}
+
 app.get('/api/composio/status', requireAuth, async (req: AuthRequest, res: Response) => {
   const uid = req.user!.uid;
   if (!checkRateLimit(uid, req, 40)) {
     res.status(429).json({ error: 'Terlalu banyak permintaan status Composio.' });
     return;
   }
-  const status = await getComposioStatus(readComposioHeaderKey(req));
-  res.json(status);
+  try {
+    const status = await getComposioStatus(
+      readComposioHeaderKey(req),
+      uid,
+      readComposioHeaderUserId(req)
+    );
+    res.json(status);
+  } catch (err) {
+    const mapped = mapAIErrorMessage(err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
 });
 
 app.get('/api/composio/connections', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -1369,7 +1383,11 @@ app.get('/api/composio/connections', requireAuth, async (req: AuthRequest, res: 
     return;
   }
   try {
-    const connections = await listComposioConnections(uid, readComposioHeaderKey(req));
+    const connections = await listComposioConnections(
+      uid,
+      readComposioHeaderKey(req),
+      readComposioHeaderUserId(req)
+    );
     res.json({ connections });
   } catch (err) {
     const mapped = mapAIErrorMessage(err);
@@ -1384,10 +1402,11 @@ app.post('/api/composio/connect', requireAuth, async (req: AuthRequest, res: Res
     return;
   }
   try {
-    const { toolkitSlug, authConfigId, callbackUrl } = req.body as {
+    const { toolkitSlug, authConfigId, callbackUrl, composioUserId } = req.body as {
       toolkitSlug: string;
       authConfigId?: string;
       callbackUrl?: string;
+      composioUserId?: string;
     };
     const validSlug = validateToolkitSlug(toolkitSlug);
     const linkResult = await createComposioConnectLink({
@@ -1396,6 +1415,7 @@ app.post('/api/composio/connect', requireAuth, async (req: AuthRequest, res: Res
       authConfigId,
       callbackUrl,
       customKeyOverride: readComposioHeaderKey(req),
+      customUserIdOverride: readComposioHeaderUserId(req) || composioUserId,
     });
     res.json(linkResult);
   } catch (err) {
@@ -1412,7 +1432,12 @@ app.delete('/api/composio/connections/:connectionId', requireAuth, async (req: A
   }
   try {
     const connectionId = String(req.params.connectionId || '');
-    await disconnectComposioAccount(uid, connectionId, readComposioHeaderKey(req));
+    await disconnectComposioAccount(
+      uid,
+      connectionId,
+      readComposioHeaderKey(req),
+      readComposioHeaderUserId(req)
+    );
     res.json({ ok: true });
   } catch (err) {
     const mapped = mapAIErrorMessage(err);
@@ -1431,6 +1456,7 @@ app.post('/api/composio/sync-channel', requireAuth, async (req: AuthRequest, res
       connectedAccountId,
       toolkitSlug,
       channelUrl,
+      composioUserId,
       business,
       product,
       model,
@@ -1439,6 +1465,7 @@ app.post('/api/composio/sync-channel', requireAuth, async (req: AuthRequest, res
       connectedAccountId: string;
       toolkitSlug: string;
       channelUrl?: string;
+      composioUserId?: string;
       business?: BusinessContextInput;
       product?: ProductContextInput;
       model?: string;
@@ -1457,6 +1484,7 @@ app.post('/api/composio/sync-channel', requireAuth, async (req: AuthRequest, res
       toolkitSlug: validSlug,
       channelUrl,
       customKeyOverride: readComposioHeaderKey(req),
+      customUserIdOverride: readComposioHeaderUserId(req) || composioUserId,
     });
 
     const { analysis, meta } = await analyzeSocialChannel({

@@ -19,6 +19,31 @@ export function validateToolkitSlug(slug: string): ComposioToolkitSlug {
   return normalized;
 }
 
+export function sanitizeComposioUserId(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (!/^[a-zA-Z0-9._@:-]{1,128}$/.test(trimmed)) {
+    throw new AIProviderHttpError(
+      400,
+      'Format COMPOSIO_USER_ID tidak valid. Gunakan 1-128 karakter (huruf, angka, titik, garis bawah, strip, @, atau titik dua).'
+    );
+  }
+  return trimmed;
+}
+
+export function resolveComposioUserId(
+  authenticatedUid: string,
+  customUserIdOverride?: string
+): string {
+  const custom = sanitizeComposioUserId(customUserIdOverride);
+  if (custom) return custom;
+  const envUid = (process.env.COMPOSIO_USER_ID || '').trim();
+  if (envUid && envUid !== 'MY_COMPOSIO_USER_ID') {
+    return sanitizeComposioUserId(envUid) || authenticatedUid;
+  }
+  return authenticatedUid;
+}
+
 export function resolveComposioApiKey(customKeyOverride?: string): {
   apiKey: string;
   source: 'server-env' | 'custom-key' | 'none';
@@ -84,15 +109,23 @@ function extractComposioError(data: Record<string, unknown>, fallback: string): 
   return fallback;
 }
 
-export async function getComposioStatus(customKeyOverride?: string): Promise<ComposioStatusInfo> {
+export async function getComposioStatus(
+  customKeyOverride?: string,
+  authenticatedUid = '',
+  customUserIdOverride?: string
+): Promise<ComposioStatusInfo> {
+  const effectiveUserId = authenticatedUid
+    ? resolveComposioUserId(authenticatedUid, customUserIdOverride)
+    : sanitizeComposioUserId(customUserIdOverride) || undefined;
   const { apiKey, source } = resolveComposioApiKey(customKeyOverride);
   if (!apiKey) {
     return {
       configured: false,
       source: 'none',
       reachable: false,
+      effectiveUserId,
       message:
-        'COMPOSIO_API_KEY belum terpasang di Secrets server. Masukkan Composio Project API Key Anda untuk mengaktifkan koneksi YouTube, Instagram, dan workspace.',
+        'COMPOSIO_API_KEY belum terpasang di Secrets server. Masukkan COMPOSIO_API_KEY dan COMPOSIO_USER_ID Anda untuk mengaktifkan koneksi YouTube, Instagram, dan Google Sheets.',
     };
   }
 
@@ -105,6 +138,7 @@ export async function getComposioStatus(customKeyOverride?: string): Promise<Com
         configured: true,
         source,
         reachable: false,
+        effectiveUserId,
         message: 'Composio API Key tidak valid atau ditolak. Periksa kembali Project API Key Anda.',
       };
     }
@@ -113,6 +147,7 @@ export async function getComposioStatus(customKeyOverride?: string): Promise<Com
         configured: true,
         source,
         reachable: false,
+        effectiveUserId,
         message: extractComposioError(res.data, `Server Composio mengembalikan HTTP ${res.status}.`),
       };
     }
@@ -120,13 +155,15 @@ export async function getComposioStatus(customKeyOverride?: string): Promise<Com
       configured: true,
       source,
       reachable: true,
-      message: 'Terhubung ke Composio API v3.1.',
+      effectiveUserId,
+      message: `Terhubung ke Composio API v3.1${effectiveUserId ? ` (User ID: ${effectiveUserId})` : ''}.`,
     };
   } catch (err) {
     return {
       configured: true,
       source,
       reachable: false,
+      effectiveUserId,
       message: err instanceof Error ? err.message : 'Gagal memverifikasi koneksi Composio.',
     };
   }
@@ -160,13 +197,16 @@ function normalizeConnectedAccount(raw: Record<string, unknown>): ComposioConnec
 
 export async function listComposioConnections(
   uid: string,
-  customKeyOverride?: string
+  customKeyOverride?: string,
+  customUserIdOverride?: string
 ): Promise<ComposioConnectionItem[]> {
   const { apiKey } = resolveComposioApiKey(customKeyOverride);
   if (!apiKey) return [];
 
+  const targetUserId = resolveComposioUserId(uid, customUserIdOverride);
+
   const res = await composioFetch<{ items?: Array<Record<string, unknown>> } & Record<string, unknown>>(
-    `/connected_accounts?user_ids=${encodeURIComponent(uid)}&limit=50`,
+    `/connected_accounts?user_ids=${encodeURIComponent(targetUserId)}&limit=50`,
     apiKey,
     { method: 'GET' }
   );
@@ -189,7 +229,7 @@ export async function listComposioConnections(
 
   return items
     .map(normalizeConnectedAccount)
-    .filter((item) => item.id && (!item.userId || item.userId === uid));
+    .filter((item) => item.id && (!item.userId || item.userId === targetUserId));
 }
 
 export async function createComposioConnectLink(params: {
@@ -198,6 +238,7 @@ export async function createComposioConnectLink(params: {
   authConfigId?: string;
   callbackUrl?: string;
   customKeyOverride?: string;
+  customUserIdOverride?: string;
 }): Promise<{
   redirectUrl: string;
   linkId: string;
@@ -212,11 +253,12 @@ export async function createComposioConnectLink(params: {
     );
   }
 
+  const targetUserId = resolveComposioUserId(params.uid, params.customUserIdOverride);
   let authConfigId = (params.authConfigId || '').trim();
 
   if (!authConfigId) {
     // 1. Check existing auth configs for this toolkit slug
-    const lookupRes = await composioFetch<{ items?: Array<{ id?: string; toolkit?: { slug?: string } }> } & Record<string, unknown>>(
+    const lookupRes = await composioFetch<{ items?: Array<{ id?: string; status?: string; toolkit?: { slug?: string } }> } & Record<string, unknown>>(
       `/auth_configs?toolkit_slug=${encodeURIComponent(params.toolkitSlug)}`,
       apiKey,
       { method: 'GET' }
@@ -233,9 +275,16 @@ export async function createComposioConnectLink(params: {
     }
 
     const existingItems = Array.isArray(lookupRes.data.items) ? lookupRes.data.items : [];
-    const matched = existingItems.find(
-      (it) => it.id && (!it.toolkit?.slug || it.toolkit.slug.toLowerCase() === params.toolkitSlug)
-    );
+    const matched =
+      existingItems.find(
+        (it) =>
+          it.id &&
+          (!it.toolkit?.slug || it.toolkit.slug.toLowerCase() === params.toolkitSlug) &&
+          (!it.status || it.status.toUpperCase() === 'ENABLED')
+      ) ||
+      existingItems.find(
+        (it) => it.id && (!it.toolkit?.slug || it.toolkit.slug.toLowerCase() === params.toolkitSlug)
+      );
     if (matched?.id) {
       authConfigId = matched.id;
     } else {
@@ -282,7 +331,7 @@ export async function createComposioConnectLink(params: {
   // 3. Generate Connect Link session
   const linkBody: Record<string, unknown> = {
     auth_config_id: authConfigId,
-    user_id: params.uid,
+    user_id: targetUserId,
   };
   if (params.callbackUrl && /^https:\/\//i.test(params.callbackUrl)) {
     linkBody.callback_url = params.callbackUrl;
@@ -315,7 +364,8 @@ export async function createComposioConnectLink(params: {
 export async function disconnectComposioAccount(
   uid: string,
   connectionId: string,
-  customKeyOverride?: string
+  customKeyOverride?: string,
+  customUserIdOverride?: string
 ): Promise<void> {
   if (!/^[a-zA-Z0-9_-]{3,128}$/.test(connectionId)) {
     throw new AIProviderHttpError(400, 'ID koneksi Composio tidak valid.');
@@ -326,7 +376,7 @@ export async function disconnectComposioAccount(
   }
 
   // Verify account belongs to the caller before deleting
-  const userConnections = await listComposioConnections(uid, customKeyOverride);
+  const userConnections = await listComposioConnections(uid, customKeyOverride, customUserIdOverride);
   if (!userConnections.some((c) => c.id === connectionId)) {
     throw new AIProviderHttpError(403, 'Koneksi Composio tidak ditemukan pada akun Anda.');
   }
@@ -445,6 +495,7 @@ export async function syncSocialDataViaComposio(params: {
   toolkitSlug: 'youtube' | 'instagram';
   channelUrl?: string;
   customKeyOverride?: string;
+  customUserIdOverride?: string;
 }): Promise<{
   channelUrl: string;
   channelNameHint: string;
@@ -457,7 +508,12 @@ export async function syncSocialDataViaComposio(params: {
     throw new AIProviderHttpError(400, 'COMPOSIO_API_KEY belum tersedia.');
   }
 
-  const userConnections = await listComposioConnections(params.uid, params.customKeyOverride);
+  const targetUserId = resolveComposioUserId(params.uid, params.customUserIdOverride);
+  const userConnections = await listComposioConnections(
+    params.uid,
+    params.customKeyOverride,
+    params.customUserIdOverride
+  );
   const targetConn = userConnections.find((c) => c.id === params.connectedAccountId);
   if (!targetConn) {
     throw new AIProviderHttpError(403, 'Akun Composio tidak ditemukan atau bukan milik Anda.');
@@ -481,7 +537,7 @@ export async function syncSocialDataViaComposio(params: {
     const channelData = await executeComposioTool({
       toolSlug: channelTool,
       connectedAccountId: params.connectedAccountId,
-      userId: params.uid,
+      userId: targetUserId,
       argumentsPayload: { mine: true, part: 'snippet,statistics' },
       apiKey,
     });
@@ -499,7 +555,7 @@ export async function syncSocialDataViaComposio(params: {
     const videosData = await executeComposioTool({
       toolSlug: videoListTool,
       connectedAccountId: params.connectedAccountId,
-      userId: params.uid,
+      userId: targetUserId,
       argumentsPayload: { mine: true, maxResults: 10, part: 'snippet' },
       apiKey,
     });
@@ -521,7 +577,7 @@ export async function syncSocialDataViaComposio(params: {
     const profileData = await executeComposioTool({
       toolSlug: profileTool,
       connectedAccountId: params.connectedAccountId,
-      userId: params.uid,
+      userId: targetUserId,
       argumentsPayload: {},
       apiKey,
     });
@@ -539,7 +595,7 @@ export async function syncSocialDataViaComposio(params: {
     const mediaData = await executeComposioTool({
       toolSlug: mediaTool,
       connectedAccountId: params.connectedAccountId,
-      userId: params.uid,
+      userId: targetUserId,
       argumentsPayload: { limit: 10 },
       apiKey,
     });
