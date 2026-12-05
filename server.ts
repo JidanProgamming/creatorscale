@@ -15,6 +15,7 @@ import {
 } from './src/server/authMiddleware.ts';
 import {
   AIProviderHttpError,
+  fetchAvailableModels,
   getAIProvider,
   parseDataUrlToImageAttachment,
   RuntimeAIOptions,
@@ -43,6 +44,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 3000);
 
 app.use(express.json({ limit: '12mb' }));
@@ -109,6 +111,23 @@ function mapAIErrorMessage(err: unknown): { status: number; message: string } {
       message: 'Model AI atau endpoint tidak tersedia. Periksa Base URL dan nama Model AI Chat di Settings.',
     };
   }
+  if (msg.includes('INVALID_ARGUMENT') || msg.includes('400')) {
+    return {
+      status: 400,
+      message: `Permintaan tidak valid oleh provider AI. Periksa kembali Model AI Chat dan Base URL (${msg.slice(0, 140)}).`,
+    };
+  }
+  if (
+    msg.includes('fetch failed') ||
+    msg.includes('ENOTFOUND') ||
+    msg.includes('ECONNREFUSED') ||
+    msg.includes('ETIMEDOUT')
+  ) {
+    return {
+      status: 502,
+      message: 'Tidak dapat terhubung ke server provider AI. Periksa kembali Base URL dan koneksi jaringan.',
+    };
+  }
   return {
     status: 500,
     message: 'AI sedang mengalami kendala. Silakan coba kembali beberapa saat.',
@@ -135,9 +154,9 @@ app.post('/api/ai/test-connection', requireAuth, async (req: AuthRequest, res: R
     const provider = getAIProvider(aiConfig);
     const result = await provider.generateChat({
       model: aiConfig?.model || model,
-      systemInstruction: 'Anda adalah asisten verifikasi koneksi. Jawab singkat dalam 1 kalimat.',
+      systemInstruction: 'Anda adalah asisten verifikasi koneksi API. Balas singkat dalam 1 kalimat.',
       history: [],
-      message: 'Balas hanya dengan: Koneksi AI berhasil.',
+      message: 'Halo, balas singkat saja: Koneksi AI berhasil.',
       runtimeConfig: aiConfig,
     });
 
@@ -152,6 +171,23 @@ app.post('/api/ai/test-connection', requireAuth, async (req: AuthRequest, res: R
         durationMs: result.durationMs,
       },
     });
+  } catch (err) {
+    const mapped = mapAIErrorMessage(err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/ai/models', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 25)) {
+    res.status(429).json({ error: 'Terlalu banyak permintaan daftar model. Mohon tunggu sebentar.' });
+    return;
+  }
+
+  try {
+    const { aiConfig } = req.body as { aiConfig?: RuntimeAIOptions };
+    const models = await fetchAvailableModels(aiConfig);
+    res.json({ models });
   } catch (err) {
     const mapped = mapAIErrorMessage(err);
     res.status(mapped.status).json({ error: mapped.message });

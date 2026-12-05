@@ -3,6 +3,7 @@ import {
   AIProviderId,
   getProviderDefinition,
   isValidAIProviderId,
+  normalizeProviderBaseUrl,
 } from '../lib/aiProviders.ts';
 
 export interface ImageAttachment {
@@ -86,7 +87,7 @@ export function resolveGeminiModel(requested?: string, hasCustomKey?: boolean): 
   if (DEPRECATED_GEMINI_MODELS.has(trimmed.toLowerCase())) {
     throw new AIProviderHttpError(
       400,
-      `Model ${trimmed} sudah tidak didukung. Gunakan gemini-4-hydrogen atau gemini-3.1-flash-lite.`
+      `Model ${trimmed} sudah tidak didukung. Gunakan gemini-4-hydrogen, gemini-3.1-flash-lite, atau gemini-2.5-flash.`
     );
   }
   if (!hasCustomKey && !BUILTIN_GEMINI_MODELS.has(trimmed)) {
@@ -107,6 +108,20 @@ export function parseDataUrlToImageAttachment(dataUrl?: string | null): ImageAtt
   return { mimeType, base64Data };
 }
 
+function resolveServerGeminiKey(): string {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  if (!key || key === 'MY_GEMINI_API_KEY') return '';
+  return key;
+}
+
+function resolveAppRefererUrl(): string {
+  const appUrl = (process.env.APP_URL || '').trim();
+  if (appUrl && /^https?:\/\//i.test(appUrl) && appUrl !== 'MY_APP_URL') {
+    return appUrl;
+  }
+  return 'https://creatorscale.app';
+}
+
 function isPrivateOrLocalHostname(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (!host) return true;
@@ -120,7 +135,6 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
   ) {
     return true;
   }
-  // IPv4 private/loopback/link-local ranges
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4Match) {
     const a = Number(ipv4Match[1]);
@@ -131,7 +145,6 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
     if (a === 192 && b === 168) return true;
     if (a >= 224) return true;
   }
-  // IPv6 loopback/link-local/ULA
   if (
     host.startsWith('fe80:') ||
     host.startsWith('fc') ||
@@ -162,13 +175,27 @@ export function validateSafeExternalUrl(rawUrl: string): URL {
   return parsed;
 }
 
-function buildChatCompletionsUrl(baseUrl: string): string {
-  const parsed = validateSafeExternalUrl(baseUrl);
+function buildChatCompletionsUrl(baseUrl: string, providerId: AIProviderId): string {
+  const normalized = normalizeProviderBaseUrl(providerId, baseUrl);
+  const parsed = validateSafeExternalUrl(normalized);
   const clean = parsed.toString().replace(/\/+$/, '');
   if (clean.endsWith('/chat/completions')) {
     return clean;
   }
   return `${clean}/chat/completions`;
+}
+
+function buildModelsUrl(baseUrl: string, providerId: AIProviderId): string {
+  const normalized = normalizeProviderBaseUrl(providerId, baseUrl);
+  const parsed = validateSafeExternalUrl(normalized);
+  const clean = parsed.toString().replace(/\/+$/, '');
+  if (clean.endsWith('/chat/completions')) {
+    return clean.replace(/\/chat\/completions$/, '/models');
+  }
+  if (clean.endsWith('/models')) {
+    return clean;
+  }
+  return `${clean}/models`;
 }
 
 function stripReasoningThinkTags(text: string): string {
@@ -232,33 +259,93 @@ function schemaToExampleSkeleton(schema: Schema, depth = 0): unknown {
 function extractOpenAIMessageText(payload: Record<string, unknown>): string {
   const choices = payload.choices as Array<Record<string, unknown>> | undefined;
   const firstChoice = choices?.[0];
-  if (!firstChoice) return '';
-
-  const message = firstChoice.message as Record<string, unknown> | undefined;
-  if (message) {
-    const content = message.content;
-    if (typeof content === 'string' && content.trim()) {
-      return stripReasoningThinkTags(content);
+  if (firstChoice) {
+    const message = firstChoice.message as Record<string, unknown> | undefined;
+    if (message) {
+      const content = message.content;
+      if (typeof content === 'string' && content.trim()) {
+        return stripReasoningThinkTags(content);
+      }
+      if (Array.isArray(content)) {
+        const joined = content
+          .map((part) => {
+            if (typeof part === 'string') return part;
+            if (part && typeof part === 'object') {
+              const p = part as Record<string, unknown>;
+              if (typeof p.text === 'string') return p.text;
+              if (typeof p.output_text === 'string') return p.output_text;
+              if (typeof p.content === 'string') return p.content;
+            }
+            return '';
+          })
+          .join('\n')
+          .trim();
+        if (joined) return stripReasoningThinkTags(joined);
+      }
+      if (typeof message.reasoning_content === 'string' && message.reasoning_content.trim()) {
+        return stripReasoningThinkTags(message.reasoning_content);
+      }
+      if (typeof message.reasoning === 'string' && message.reasoning.trim()) {
+        return stripReasoningThinkTags(message.reasoning);
+      }
     }
-    if (Array.isArray(content)) {
-      const joined = content
-        .map((part) => {
-          if (typeof part === 'string') return part;
-          if (part && typeof part === 'object' && 'text' in part && typeof (part as { text?: unknown }).text === 'string') {
-            return (part as { text: string }).text;
+
+    if (typeof firstChoice.text === 'string' && firstChoice.text.trim()) {
+      return stripReasoningThinkTags(firstChoice.text);
+    }
+  }
+
+  // Fallback for Responses API style payloads
+  if (typeof payload.output_text === 'string' && payload.output_text.trim()) {
+    return stripReasoningThinkTags(payload.output_text);
+  }
+  if (Array.isArray(payload.output)) {
+    const pieces: string[] = [];
+    for (const item of payload.output) {
+      if (item && typeof item === 'object' && Array.isArray((item as Record<string, unknown>).content)) {
+        for (const c of (item as { content: unknown[] }).content) {
+          if (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string') {
+            pieces.push((c as { text: string }).text);
           }
-          return '';
-        })
-        .join('\n')
-        .trim();
-      if (joined) return stripReasoningThinkTags(joined);
+        }
+      }
+    }
+    const joined = pieces.join('\n').trim();
+    if (joined) return stripReasoningThinkTags(joined);
+  }
+
+  return '';
+}
+
+function parseSseResponseToCompletionJson(rawBody: string): Record<string, unknown> | null {
+  const lines = rawBody.split('\n');
+  const deltas: string[] = [];
+  let sawData = false;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) continue;
+    sawData = true;
+    const dataStr = line.slice('data:'.length).trim();
+    if (!dataStr || dataStr === '[DONE]') continue;
+    try {
+      const chunk = JSON.parse(dataStr) as {
+        choices?: Array<{ delta?: { content?: string }; message?: { content?: string }; text?: string }>;
+      };
+      const choice = chunk.choices?.[0];
+      const text = choice?.delta?.content ?? choice?.message?.content ?? choice?.text ?? '';
+      if (typeof text === 'string' && text) {
+        deltas.push(text);
+      }
+    } catch {
+      // ignore malformed SSE chunk
     }
   }
 
-  if (typeof firstChoice.text === 'string' && firstChoice.text.trim()) {
-    return stripReasoningThinkTags(firstChoice.text);
-  }
-  return '';
+  if (!sawData || deltas.length === 0) return null;
+  return {
+    choices: [{ message: { role: 'assistant', content: deltas.join('') } }],
+  };
 }
 
 function extractUpstreamErrorMessage(rawBody: string): string {
@@ -268,6 +355,7 @@ function extractUpstreamErrorMessage(rawBody: string): string {
       error?: { message?: string; metadata?: { raw?: string } } | string;
       message?: string;
       detail?: string;
+      title?: string;
     };
     if (typeof parsed.error === 'string') return parsed.error;
     if (parsed.error && typeof parsed.error === 'object') {
@@ -276,10 +364,20 @@ function extractUpstreamErrorMessage(rawBody: string): string {
       return rawMeta ? `${base} (${rawMeta})` : base;
     }
     if (typeof parsed.message === 'string') return parsed.message;
+    if (typeof parsed.title === 'string' && typeof parsed.detail === 'string') {
+      return `${parsed.title}: ${parsed.detail}`;
+    }
     if (typeof parsed.detail === 'string') return parsed.detail;
+    if (typeof parsed.title === 'string') return parsed.title;
   } catch {
     // non-JSON body
   }
+
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawBody);
+  if (titleMatch && titleMatch[1].trim()) {
+    return titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 220);
+  }
+
   return rawBody.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 260);
 }
 
@@ -289,10 +387,22 @@ function mapUpstreamStatusToUserError(
   upstreamMsg: string
 ): AIProviderHttpError {
   const lower = upstreamMsg.toLowerCase();
-  if (status === 401 || status === 403 || lower.includes('invalid api key') || lower.includes('unauthorized')) {
+  if (status === 401 || lower.includes('invalid api key') || lower.includes('unauthorized') || lower.includes('invalid_api_key')) {
     return new AIProviderHttpError(
       401,
-      `API Key untuk ${providerLabel} tidak valid atau tidak memiliki izin akses. Periksa API Key Anda di menu Settings.`
+      `API Key untuk ${providerLabel} tidak valid atau ditolak. Periksa API Key Anda di menu Settings.`
+    );
+  }
+  if (status === 403) {
+    if (lower.includes('cloudflare') || lower.includes('just a moment') || lower.includes('attention required')) {
+      return new AIProviderHttpError(
+        502,
+        `Akses ke ${providerLabel} diblokir oleh proteksi firewall/Cloudflare endpoint. Periksa Base URL atau coba kembali beberapa saat.`
+      );
+    }
+    return new AIProviderHttpError(
+      401,
+      `Akses ditolak oleh ${providerLabel} (HTTP 403). Periksa izin API Key atau saldo akun Anda di Settings.`
     );
   }
   if (status === 402 || lower.includes('insufficient') || lower.includes('balance') || lower.includes('credit')) {
@@ -301,7 +411,7 @@ function mapUpstreamStatusToUserError(
       `Saldo atau kredit akun ${providerLabel} Anda tidak mencukupi. Silakan isi saldo provider Anda atau ganti provider lain di Settings.`
     );
   }
-  if (status === 404 || lower.includes('model_not_found') || lower.includes('does not exist')) {
+  if (status === 404 || lower.includes('model_not_found') || lower.includes('does not exist') || lower.includes('unknown model')) {
     return new AIProviderHttpError(
       400,
       `Endpoint atau Model AI pada ${providerLabel} tidak ditemukan (${upstreamMsg || '404'}). Periksa Base URL dan nama Model AI Chat di menu Settings.`
@@ -313,10 +423,16 @@ function mapUpstreamStatusToUserError(
       `Batas permintaan (rate limit) ${providerLabel} sementara tercapai. Tunggu beberapa saat lalu coba kembali.`
     );
   }
+  if (status >= 520 && status <= 526) {
+    return new AIProviderHttpError(
+      502,
+      `Server asal ${providerLabel} sedang tidak dapat dijangkau (HTTP ${status}${upstreamMsg ? `: ${upstreamMsg}` : ''}). Pastikan Base URL benar atau layanan provider sedang online.`
+    );
+  }
   if (status >= 500) {
     return new AIProviderHttpError(
       502,
-      `Server ${providerLabel} sedang mengalami gangguan sementara (HTTP ${status}). Silakan coba lagi beberapa saat.`
+      `Server ${providerLabel} sedang mengalami gangguan sementara (HTTP ${status}${upstreamMsg ? `: ${upstreamMsg}` : ''}). Silakan coba lagi beberapa saat.`
     );
   }
   return new AIProviderHttpError(
@@ -330,7 +446,7 @@ class GeminiAIProvider implements AIProvider {
 
   private createClient(runtimeConfig?: RuntimeAIOptions): { client: GoogleGenAI; hasCustomKey: boolean } {
     const customKey = (runtimeConfig?.apiKey || '').trim();
-    const apiKey = customKey || process.env.GEMINI_API_KEY;
+    const apiKey = customKey || resolveServerGeminiKey();
     if (!apiKey) {
       throw new AIProviderHttpError(
         503,
@@ -338,16 +454,16 @@ class GeminiAIProvider implements AIProvider {
       );
     }
 
-    const customBaseUrl = (runtimeConfig?.baseUrl || '').trim().replace(/\/+$/, '');
+    const normalizedBaseUrl = normalizeProviderBaseUrl('google-gemini', runtimeConfig?.baseUrl || '');
     const defaultBaseUrl = 'https://generativelanguage.googleapis.com';
     const httpOptions: { baseUrl?: string; headers: Record<string, string> } = {
       headers: {
         'User-Agent': 'aistudio-build',
       },
     };
-    if (customBaseUrl && customBaseUrl !== defaultBaseUrl) {
-      validateSafeExternalUrl(customBaseUrl);
-      httpOptions.baseUrl = customBaseUrl;
+    if (normalizedBaseUrl && normalizedBaseUrl !== defaultBaseUrl) {
+      validateSafeExternalUrl(normalizedBaseUrl);
+      httpOptions.baseUrl = normalizedBaseUrl;
     }
 
     return {
@@ -383,6 +499,16 @@ class GeminiAIProvider implements AIProvider {
       }
       if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
         throw err;
+      }
+      if (
+        msg.includes('fetch failed') ||
+        msg.includes('ENOTFOUND') ||
+        msg.includes('ECONNREFUSED')
+      ) {
+        throw new AIProviderHttpError(
+          502,
+          `Tidak dapat terhubung ke endpoint Google Gemini (${msg}). Periksa kembali Base URL Anda di Settings.`
+        );
       }
       await new Promise((r) => setTimeout(r, 600));
       return await fn(model);
@@ -501,7 +627,8 @@ class OpenAICompatibleProvider implements AIProvider {
 
   private resolveConfig(runtimeConfig?: RuntimeAIOptions, fallbackModel?: string) {
     const def = getProviderDefinition(this.id);
-    const baseUrl = (runtimeConfig?.baseUrl || def.defaultBaseUrl || '').trim();
+    const rawBaseUrl = (runtimeConfig?.baseUrl || def.defaultBaseUrl || '').trim();
+    const baseUrl = normalizeProviderBaseUrl(this.id, rawBaseUrl);
     if (!baseUrl) {
       throw new AIProviderHttpError(
         400,
@@ -509,7 +636,7 @@ class OpenAICompatibleProvider implements AIProvider {
       );
     }
 
-    const endpointUrl = buildChatCompletionsUrl(baseUrl);
+    const endpointUrl = buildChatCompletionsUrl(baseUrl, this.id);
     const model = (runtimeConfig?.model || fallbackModel || def.defaultModel || '').trim();
     if (!model) {
       throw new AIProviderHttpError(
@@ -518,7 +645,11 @@ class OpenAICompatibleProvider implements AIProvider {
       );
     }
 
-    const apiKey = (runtimeConfig?.apiKey || '').trim();
+    let apiKey = (runtimeConfig?.apiKey || '').trim();
+    if (this.id === 'google-gemini' && !apiKey) {
+      apiKey = resolveServerGeminiKey();
+    }
+
     if (def.apiKeyRequired && !apiKey) {
       throw new AIProviderHttpError(
         400,
@@ -538,24 +669,27 @@ class OpenAICompatibleProvider implements AIProvider {
     preferJsonObject: boolean;
   }): Promise<{ text: string; tokensInput: number; tokensOutput: number }> {
     const executeFetch = async (
+      targetUrl: string,
       messagesPayload: Array<Record<string, unknown>>,
       useJsonFormat: boolean
     ): Promise<Record<string, unknown>> => {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'User-Agent': 'CreatorScale/1.0',
       };
       if (params.apiKey) {
         headers.Authorization = `Bearer ${params.apiKey}`;
       }
       if (this.id === 'openrouter') {
-        headers['HTTP-Referer'] = process.env.APP_URL || 'https://creatorscale.app';
+        headers['HTTP-Referer'] = resolveAppRefererUrl();
         headers['X-Title'] = 'CreatorScale';
       }
 
       const bodyPayload: Record<string, unknown> = {
         model: params.model,
         messages: messagesPayload,
+        stream: false,
       };
       if (useJsonFormat) {
         bodyPayload.response_format = { type: 'json_object' };
@@ -565,7 +699,7 @@ class OpenAICompatibleProvider implements AIProvider {
       const timeout = setTimeout(() => controller.abort(), 90_000);
 
       try {
-        const res = await fetch(params.endpointUrl, {
+        const res = await fetch(targetUrl, {
           method: 'POST',
           headers,
           body: JSON.stringify(bodyPayload),
@@ -578,14 +712,17 @@ class OpenAICompatibleProvider implements AIProvider {
           throw { isHttpError: true, status: res.status, upstreamMsg };
         }
 
-        let parsedJson: Record<string, unknown>;
+        let parsedJson: Record<string, unknown> | null = null;
         try {
           parsedJson = JSON.parse(rawBody) as Record<string, unknown>;
         } catch {
-          throw new AIProviderHttpError(
-            502,
-            `Respons dari ${params.providerName} bukan JSON yang valid. Periksa kembali Base URL endpoint Anda.`
-          );
+          parsedJson = parseSseResponseToCompletionJson(rawBody);
+          if (!parsedJson) {
+            throw new AIProviderHttpError(
+              502,
+              `Respons dari ${params.providerName} bukan JSON yang valid. Periksa kembali Base URL endpoint Anda.`
+            );
+          }
         }
 
         // Some routers return HTTP 200 with an embedded error object
@@ -626,12 +763,16 @@ class OpenAICompatibleProvider implements AIProvider {
     };
 
     const runWithCompatibilityFallbacks = async (
+      targetUrl: string,
       messagesToSend: Array<Record<string, unknown>>,
-      useJson: boolean
+      useJson: boolean,
+      triedSystemMerge = false,
+      triedV1Prefix = false
     ): Promise<Record<string, unknown>> => {
       const stillHasImagePart = messagesToSend.some((m) => Array.isArray(m.content));
+      const hasSystemMessage = messagesToSend.some((m) => m.role === 'system');
       try {
-        return await executeFetch(messagesToSend, useJson);
+        return await executeFetch(targetUrl, messagesToSend, useJson);
       } catch (err: unknown) {
         if (isUpstreamHttpError(err)) {
           const httpErr = err;
@@ -648,6 +789,24 @@ class OpenAICompatibleProvider implements AIProvider {
             lower.includes('balance') ||
             lower.includes('model_not_found') ||
             lower.includes('does not exist');
+
+          // Fallback 0: Custom proxy entered without /v1 path returning 404
+          if (
+            this.id === 'custom-proxy' &&
+            !triedV1Prefix &&
+            httpErr.status === 404 &&
+            !targetUrl.includes('/v1/chat/completions') &&
+            targetUrl.endsWith('/chat/completions')
+          ) {
+            const v1Target = targetUrl.replace(/\/chat\/completions$/, '/v1/chat/completions');
+            return await runWithCompatibilityFallbacks(
+              v1Target,
+              messagesToSend,
+              useJson,
+              triedSystemMerge,
+              true
+            );
+          }
 
           // Fallback 1: Model does not support multimodal image_url array content
           if (
@@ -670,23 +829,75 @@ class OpenAICompatibleProvider implements AIProvider {
                 content: `${textParts}\n\n[Catatan: Lampiran foto produk tidak diproses karena model ${params.model} hanya menerima teks.]`,
               };
             });
-            return await runWithCompatibilityFallbacks(textOnlyMessages, useJson);
+            return await runWithCompatibilityFallbacks(
+              targetUrl,
+              textOnlyMessages,
+              useJson,
+              triedSystemMerge,
+              triedV1Prefix
+            );
           }
 
-          // Fallback 2: Model/provider rejected response_format=json_object
+          // Fallback 2: Model/provider rejected role: 'system' (common on reasoning/gemma adapters)
           if (
+            hasSystemMessage &&
+            !triedSystemMerge &&
+            (httpErr.status === 400 || httpErr.status === 422) &&
+            (lower.includes('system') || lower.includes('developer') || lower.includes('role'))
+          ) {
+            const sysTexts = messagesToSend
+              .filter((m) => m.role === 'system' && typeof m.content === 'string')
+              .map((m) => String(m.content));
+            const rest = messagesToSend.filter((m) => m.role !== 'system');
+            if (sysTexts.length > 0 && rest.length > 0) {
+              const mergedRest = rest.map((m, idx) => {
+                if (idx !== 0 || m.role !== 'user') return m;
+                const sysBlock = `Instruksi Sistem:\n${sysTexts.join('\n')}\n\n`;
+                if (typeof m.content === 'string') {
+                  return { ...m, content: `${sysBlock}${m.content}` };
+                }
+                if (Array.isArray(m.content)) {
+                  return {
+                    ...m,
+                    content: [{ type: 'text', text: sysBlock }, ...(m.content as unknown[])],
+                  };
+                }
+                return m;
+              });
+              return await runWithCompatibilityFallbacks(
+                targetUrl,
+                mergedRest,
+                useJson,
+                true,
+                triedV1Prefix
+              );
+            }
+          }
+
+          // Fallback 3: Model/provider rejected response_format=json_object
+          const isResponseFormatRejection =
             useJson &&
             !isAuthOrQuotaErr &&
-            (httpErr.status === 400 || httpErr.status === 422)
-          ) {
-            return await runWithCompatibilityFallbacks(messagesToSend, false);
+            (httpErr.status === 400 ||
+              httpErr.status === 422 ||
+              ((httpErr.status === 500 || httpErr.status === 501) &&
+                (lower.includes('response_format') || lower.includes('json_object') || lower.includes('structured'))));
+
+          if (isResponseFormatRejection) {
+            return await runWithCompatibilityFallbacks(
+              targetUrl,
+              messagesToSend,
+              false,
+              triedSystemMerge,
+              triedV1Prefix
+            );
           }
 
-          // Fallback 3: Brief transient retry for 429 / 502 / 503 / 504
-          if (httpErr.status === 429 || httpErr.status >= 502) {
+          // Fallback 4: Brief transient retry for 429 / 502 / 503 / 504 (skip 520-526 origin-down errors)
+          if (httpErr.status === 429 || (httpErr.status >= 502 && httpErr.status <= 504)) {
             await new Promise((r) => setTimeout(r, 700));
             try {
-              return await executeFetch(messagesToSend, useJson);
+              return await executeFetch(targetUrl, messagesToSend, useJson);
             } catch (retryErr) {
               if (isUpstreamHttpError(retryErr)) {
                 throw mapUpstreamStatusToUserError(
@@ -712,7 +923,11 @@ class OpenAICompatibleProvider implements AIProvider {
       }
     };
 
-    const json = await runWithCompatibilityFallbacks(params.messages, params.preferJsonObject);
+    const json = await runWithCompatibilityFallbacks(
+      params.endpointUrl,
+      params.messages,
+      params.preferJsonObject
+    );
     const text = extractOpenAIMessageText(json);
     if (!text) {
       throw new AIProviderHttpError(
@@ -782,7 +997,7 @@ ${skeleton}`;
     } catch {
       throw new AIProviderHttpError(
         502,
-        `Model "${model}" di ${def.name} mengembalikan format JSON yang tidak sesuai. Coba ulangi atau pilih model seperti gpt-4o-mini / gemini-2.5-flash.`
+        `Model "${model}" di ${def.name} mengembalikan format JSON yang tidak sesuai. Coba ulangi atau pilih model chat standar pada ${def.name}.`
       );
     }
 
@@ -844,7 +1059,8 @@ ${skeleton}`;
 }
 
 const geminiProvider = new GeminiAIProvider();
-const openAICompatibleProviders: Record<Exclude<AIProviderId, 'google-gemini'>, OpenAICompatibleProvider> = {
+const openAICompatibleProviders: Record<AIProviderId, OpenAICompatibleProvider> = {
+  'google-gemini': new OpenAICompatibleProvider('google-gemini'),
   openrouter: new OpenAICompatibleProvider('openrouter'),
   sumopod: new OpenAICompatibleProvider('sumopod'),
   'maia-router': new OpenAICompatibleProvider('maia-router'),
@@ -856,19 +1072,134 @@ export function getAIProvider(runtimeConfig?: RuntimeAIOptions): AIProvider {
   const providerId = runtimeConfig?.provider;
   if (providerId && isValidAIProviderId(providerId)) {
     if (providerId === 'google-gemini') {
-      const customBase = (runtimeConfig?.baseUrl || '').trim().replace(/\/+$/, '');
+      const customBase = normalizeProviderBaseUrl('google-gemini', runtimeConfig?.baseUrl || '');
       if (
         customBase &&
         customBase !== 'https://generativelanguage.googleapis.com' &&
         (customBase.endsWith('/v1') || customBase.endsWith('/chat/completions') || customBase.endsWith('/openai'))
       ) {
-        return openAICompatibleProviders['custom-proxy'];
+        return openAICompatibleProviders['google-gemini'];
       }
       return geminiProvider;
     }
     return openAICompatibleProviders[providerId];
   }
   return geminiProvider;
+}
+
+export async function fetchAvailableModels(runtimeConfig?: RuntimeAIOptions): Promise<string[]> {
+  const providerId: AIProviderId =
+    runtimeConfig?.provider && isValidAIProviderId(runtimeConfig.provider)
+      ? runtimeConfig.provider
+      : 'google-gemini';
+  const def = getProviderDefinition(providerId);
+  const normalizedBase = normalizeProviderBaseUrl(providerId, runtimeConfig?.baseUrl || def.defaultBaseUrl);
+  const apiKey = (runtimeConfig?.apiKey || '').trim();
+
+  if (
+    providerId === 'google-gemini' &&
+    (!normalizedBase || normalizedBase === 'https://generativelanguage.googleapis.com')
+  ) {
+    const key = apiKey || resolveServerGeminiKey();
+    if (!key) {
+      return def.suggestedModels.map((m) => m.id);
+    }
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+        {
+          headers: { Accept: 'application/json', 'User-Agent': 'CreatorScale/1.0' },
+          signal: AbortSignal.timeout(12_000),
+        }
+      );
+      if (!res.ok) {
+        const raw = await res.text();
+        throw mapUpstreamStatusToUserError(def.name, res.status, extractUpstreamErrorMessage(raw));
+      }
+      const json = (await res.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const liveIds = (json.models || [])
+        .filter(
+          (m) =>
+            m.name &&
+            Array.isArray(m.supportedGenerationMethods) &&
+            m.supportedGenerationMethods.includes('generateContent')
+        )
+        .map((m) => m.name!.replace(/^models\//, ''))
+        .filter((id) => !DEPRECATED_GEMINI_MODELS.has(id.toLowerCase()));
+
+      const merged = Array.from(new Set([...def.suggestedModels.map((m) => m.id), ...liveIds]));
+      return merged.slice(0, 80);
+    } catch (err) {
+      if (err instanceof AIProviderHttpError) throw err;
+      return def.suggestedModels.map((m) => m.id);
+    }
+  }
+
+  if (!normalizedBase) {
+    throw new AIProviderHttpError(
+      400,
+      `Base URL untuk ${def.name} belum diisi. Silakan lengkapi Base URL terlebih dahulu.`
+    );
+  }
+
+  const modelsUrl = buildModelsUrl(normalizedBase, providerId);
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': 'CreatorScale/1.0',
+  };
+  const effectiveKey =
+    apiKey || (providerId === 'google-gemini' ? resolveServerGeminiKey() : '');
+  if (effectiveKey) {
+    headers.Authorization = `Bearer ${effectiveKey}`;
+  }
+  if (providerId === 'openrouter') {
+    headers['HTTP-Referer'] = resolveAppRefererUrl();
+    headers['X-Title'] = 'CreatorScale';
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(modelsUrl, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new AIProviderHttpError(
+      502,
+      `Tidak dapat memuat daftar model dari ${def.name} (${msg}).`
+    );
+  }
+
+  const rawBody = await res.text();
+  if (!res.ok) {
+    throw mapUpstreamStatusToUserError(def.name, res.status, extractUpstreamErrorMessage(rawBody));
+  }
+
+  let parsed: { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    throw new AIProviderHttpError(
+      502,
+      `Endpoint daftar model ${def.name} tidak mengembalikan JSON yang valid.`
+    );
+  }
+
+  const rawList = Array.isArray(parsed.data)
+    ? parsed.data.map((m) => m?.id || '')
+    : Array.isArray(parsed.models)
+    ? parsed.models.map((m) => m?.id || m?.name || '')
+    : [];
+
+  const cleaned = Array.from(new Set(rawList.map((id) => id.trim()).filter(Boolean)));
+  if (cleaned.length === 0) {
+    return def.suggestedModels.map((m) => m.id);
+  }
+  return cleaned.slice(0, 150);
 }
 
 export async function fetchGroundedUrlContext(
@@ -878,7 +1209,7 @@ export async function fetchGroundedUrlContext(
 ): Promise<string> {
   const customGeminiKey =
     runtimeConfig?.provider === 'google-gemini' ? (runtimeConfig.apiKey || '').trim() : '';
-  const apiKey = customGeminiKey || (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = customGeminiKey || resolveServerGeminiKey();
   if (!apiKey) return '';
 
   try {
@@ -898,4 +1229,3 @@ export async function fetchGroundedUrlContext(
     return '';
   }
 }
-

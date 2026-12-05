@@ -100,7 +100,11 @@ export async function updateUserProfile(
   }
 
   const recordId = getProfileRecordId(uid);
-  const existing = await getUserDataById<UserProfile>(recordId);
+  let existing = await getUserDataById<UserProfile>(recordId);
+  if (!existing) {
+    await ensureUserProfile(uid, updates.name || 'Pemilik Bisnis', '', updates.avatarUrl || '');
+    existing = await getUserDataById<UserProfile>(recordId);
+  }
   assertOwnership(existing, uid);
 
   const nowIso = new Date().toISOString();

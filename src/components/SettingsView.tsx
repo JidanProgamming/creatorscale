@@ -1,23 +1,27 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   Eye,
   EyeOff,
   Loader2,
   PlugZap,
+  RefreshCw,
   RotateCcw,
   Share2,
   ShieldCheck,
 } from 'lucide-react';
 import { useMarketScale } from '../context/MarketScaleContext';
-import { testAIConnection } from '../lib/apiClient';
+import { fetchProviderModels, testAIConnection } from '../lib/apiClient';
 import {
   AI_PROVIDERS,
   AIProviderId,
   getProviderDefinition,
+  hasPersistedAIConfig,
   isValidAIProviderId,
   loadStoredAIConfig,
+  normalizeProviderBaseUrl,
   saveStoredAIConfig,
   StoredAIConfigState,
 } from '../lib/aiProviders';
@@ -38,26 +42,33 @@ export function SettingsView() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testState, setTestState] = useState<TestResultState>({ status: 'idle', message: '' });
+  const [liveModelsByProvider, setLiveModelsByProvider] = useState<Partial<Record<AIProviderId, string[]>>>({});
+  const [loadingModels, setLoadingModels] = useState(false);
+  const hydratedProfileUidRef = useRef<string>('');
 
   useEffect(() => {
-    if (!user?.uid) return;
-    const loaded = loadStoredAIConfig(user.uid);
-    const hasLocal =
-      typeof window !== 'undefined' && Boolean(window.localStorage.getItem(`creatorscale_ai_config_v1_${user.uid}`));
-
-    if (!hasLocal && userProfile) {
-      const profileProvider: AIProviderId = isValidAIProviderId(userProfile.aiProvider)
-        ? userProfile.aiProvider
-        : 'google-gemini';
-      const def = getProviderDefinition(profileProvider);
-      loaded.activeProvider = profileProvider;
-      loaded.providers[profileProvider] = {
-        ...loaded.providers[profileProvider],
-        baseUrl: userProfile.aiBaseUrl || def.defaultBaseUrl,
-        model: userProfile.preferredModel || def.defaultModel,
-      };
+    if (!user?.uid) {
+      hydratedProfileUidRef.current = '';
+      return;
     }
-    setAiState(loaded);
+    const hasLocal = hasPersistedAIConfig(user.uid);
+    if (hydratedProfileUidRef.current !== user.uid) {
+      const loaded = loadStoredAIConfig(user.uid);
+      if (!hasLocal && userProfile) {
+        const profileProvider: AIProviderId = isValidAIProviderId(userProfile.aiProvider)
+          ? userProfile.aiProvider
+          : 'google-gemini';
+        const def = getProviderDefinition(profileProvider);
+        loaded.activeProvider = profileProvider;
+        loaded.providers[profileProvider] = {
+          ...loaded.providers[profileProvider],
+          baseUrl: normalizeProviderBaseUrl(profileProvider, userProfile.aiBaseUrl || def.defaultBaseUrl),
+          model: userProfile.preferredModel || def.defaultModel,
+        };
+      }
+      setAiState(loaded);
+      hydratedProfileUidRef.current = user.uid;
+    }
   }, [user?.uid, userProfile]);
 
   useEffect(() => {
@@ -76,6 +87,15 @@ export function SettingsView() {
     model: activeProviderDef.defaultModel,
     apiKey: '',
   };
+
+  const mergedModelOptions = useMemo(() => {
+    const presetIds = new Set(activeProviderDef.suggestedModels.map((m) => m.id));
+    const liveIds = (liveModelsByProvider[aiState.activeProvider] || []).filter((id) => !presetIds.has(id));
+    return [
+      ...activeProviderDef.suggestedModels,
+      ...liveIds.map((id) => ({ id, label: id })),
+    ];
+  }, [activeProviderDef.suggestedModels, aiState.activeProvider, liveModelsByProvider]);
 
   const updateActiveProviderField = (field: 'baseUrl' | 'model' | 'apiKey', value: string) => {
     setTestState({ status: 'idle', message: '' });
@@ -104,53 +124,159 @@ export function SettingsView() {
     updateActiveProviderField('baseUrl', activeProviderDef.defaultBaseUrl);
   };
 
-  const validateBeforeSaveOrTest = (): string | null => {
-    const baseUrl = activeEntry.baseUrl.trim();
+  const buildValidatedAndNormalizedEntry = (): {
+    error?: string;
+    normalizedBaseUrl: string;
+    model: string;
+    apiKey: string;
+  } => {
+    const rawBase = activeEntry.baseUrl.trim() || activeProviderDef.defaultBaseUrl;
+    const normalizedBaseUrl = normalizeProviderBaseUrl(aiState.activeProvider, rawBase);
     const model = activeEntry.model.trim();
     const apiKey = activeEntry.apiKey.trim();
 
-    if (!baseUrl) {
-      return `Base URL untuk ${activeProviderDef.name} tidak boleh kosong.`;
+    if (!normalizedBaseUrl) {
+      return {
+        error: `Base URL untuk ${activeProviderDef.name} tidak boleh kosong.`,
+        normalizedBaseUrl: '',
+        model,
+        apiKey,
+      };
     }
+
     try {
-      const parsed = new URL(baseUrl);
+      const parsed = new URL(normalizedBaseUrl);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        return 'Base URL harus diawali dengan https:// atau http://';
+        return {
+          error: 'Base URL harus diawali dengan https:// atau http://',
+          normalizedBaseUrl,
+          model,
+          apiKey,
+        };
       }
     } catch {
-      return 'Format Base URL tidak valid. Contoh: https://openrouter.ai/api/v1';
+      return {
+        error: `Format Base URL tidak valid. Contoh: ${activeProviderDef.baseUrlPlaceholder || 'https://openrouter.ai/api/v1'}`,
+        normalizedBaseUrl,
+        model,
+        apiKey,
+      };
     }
+
     if (!model) {
-      return `Nama Model AI Chat untuk ${activeProviderDef.name} wajib diisi.`;
+      return {
+        error: `Nama Model AI Chat untuk ${activeProviderDef.name} wajib diisi.`,
+        normalizedBaseUrl,
+        model,
+        apiKey,
+      };
     }
+
     if (activeProviderDef.apiKeyRequired && !apiKey) {
-      return `API Key untuk ${activeProviderDef.name} wajib diisi terlebih dahulu.`;
+      return {
+        error: `API Key untuk ${activeProviderDef.name} wajib diisi terlebih dahulu.`,
+        normalizedBaseUrl,
+        model,
+        apiKey,
+      };
     }
-    return null;
+
+    return { normalizedBaseUrl, model, apiKey };
+  };
+
+  const persistAIConfig = async (
+    normalizedBaseUrl: string,
+    model: string,
+    apiKey: string,
+    saveProfileName = false
+  ): Promise<StoredAIConfigState> => {
+    const cleanState: StoredAIConfigState = {
+      ...aiState,
+      providers: {
+        ...aiState.providers,
+        [aiState.activeProvider]: {
+          baseUrl: normalizedBaseUrl,
+          model,
+          apiKey,
+        },
+      },
+    };
+
+    if (user?.uid) {
+      saveStoredAIConfig(user.uid, cleanState);
+      setAiState(cleanState);
+      await updateUserProfile(user.uid, {
+        ...(saveProfileName ? { name: name.trim() || 'Pemilik Bisnis' } : {}),
+        preferredModel: model,
+        aiProvider: cleanState.activeProvider,
+        aiBaseUrl: normalizedBaseUrl,
+      });
+    } else {
+      setAiState(cleanState);
+    }
+
+    return cleanState;
+  };
+
+  const handleLoadLiveModels = async () => {
+    const rawBase = activeEntry.baseUrl.trim() || activeProviderDef.defaultBaseUrl;
+    const normalizedBaseUrl = normalizeProviderBaseUrl(aiState.activeProvider, rawBase);
+    if (!normalizedBaseUrl) {
+      notify(`Isi Base URL ${activeProviderDef.name} terlebih dahulu untuk memuat daftar model.`, 'error');
+      return;
+    }
+    setLoadingModels(true);
+    try {
+      const models = await fetchProviderModels({
+        provider: aiState.activeProvider,
+        baseUrl: normalizedBaseUrl,
+        model: activeEntry.model.trim() || activeProviderDef.defaultModel,
+        apiKey: activeEntry.apiKey.trim(),
+      });
+      setLiveModelsByProvider((prev) => ({
+        ...prev,
+        [aiState.activeProvider]: models,
+      }));
+      if (normalizedBaseUrl !== activeEntry.baseUrl.trim()) {
+        updateActiveProviderField('baseUrl', normalizedBaseUrl);
+      }
+      notify(`Berhasil memuat ${models.length} model dari ${activeProviderDef.name}.`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal memuat daftar model dari provider.', 'error');
+    } finally {
+      setLoadingModels(false);
+    }
   };
 
   const handleTestConnection = async () => {
-    const validationErr = validateBeforeSaveOrTest();
-    if (validationErr) {
-      setTestState({ status: 'error', message: validationErr });
-      notify(validationErr, 'error');
+    const { error, normalizedBaseUrl, model, apiKey } = buildValidatedAndNormalizedEntry();
+    if (error) {
+      setTestState({ status: 'error', message: error });
+      notify(error, 'error');
       return;
+    }
+
+    if (normalizedBaseUrl !== activeEntry.baseUrl.trim()) {
+      updateActiveProviderField('baseUrl', normalizedBaseUrl);
     }
 
     setTestState({ status: 'testing', message: `Menguji koneksi ke ${activeProviderDef.name}...` });
     try {
       const res = await testAIConnection({
         provider: aiState.activeProvider,
-        baseUrl: activeEntry.baseUrl.trim(),
-        model: activeEntry.model.trim(),
-        apiKey: activeEntry.apiKey.trim(),
+        baseUrl: normalizedBaseUrl,
+        model,
+        apiKey,
       });
+
+      await persistAIConfig(normalizedBaseUrl, model, apiKey, false);
+
       setTestState({
         status: 'success',
-        message: `Terhubung! Balasan AI: "${res.result.reply.slice(0, 100)}"`,
+        message: `Terhubung & pengaturan tersimpan! Balasan AI: "${res.result.reply.slice(0, 100)}"`,
         metaText: `${activeProviderDef.name} · ${res.meta.model} · ${(res.meta.durationMs / 1000).toFixed(2)}s`,
       });
-      notify(`Koneksi ${activeProviderDef.name} berhasil diverifikasi.`, 'success');
+      notify(`Koneksi ${activeProviderDef.name} berhasil & otomatis disimpan untuk AI Assistant.`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Koneksi gagal.';
       setTestState({ status: 'error', message: msg });
@@ -162,36 +288,15 @@ export function SettingsView() {
     e.preventDefault();
     if (!user) return;
 
-    const validationErr = validateBeforeSaveOrTest();
-    if (validationErr) {
-      notify(validationErr, 'error');
+    const { error, normalizedBaseUrl, model, apiKey } = buildValidatedAndNormalizedEntry();
+    if (error) {
+      notify(error, 'error');
       return;
     }
 
     setSaving(true);
     try {
-      const cleanState: StoredAIConfigState = {
-        ...aiState,
-        providers: {
-          ...aiState.providers,
-          [aiState.activeProvider]: {
-            baseUrl: activeEntry.baseUrl.trim(),
-            model: activeEntry.model.trim(),
-            apiKey: activeEntry.apiKey.trim(),
-          },
-        },
-      };
-
-      saveStoredAIConfig(user.uid, cleanState);
-      setAiState(cleanState);
-
-      await updateUserProfile(user.uid, {
-        name: name.trim() || 'Pemilik Bisnis',
-        preferredModel: cleanState.providers[cleanState.activeProvider].model,
-        aiProvider: cleanState.activeProvider,
-        aiBaseUrl: cleanState.providers[cleanState.activeProvider].baseUrl,
-      });
-
+      await persistAIConfig(normalizedBaseUrl, model, apiKey, true);
       notify(`Pengaturan profil & API ${activeProviderDef.name} berhasil disimpan.`, 'success');
     } catch {
       notify('Gagal menyimpan pengaturan.', 'error');
@@ -215,7 +320,7 @@ export function SettingsView() {
     return { total, success, tokens, avgMs, rate };
   }, [aiUsage]);
 
-  const isPresetModel = activeProviderDef.suggestedModels.some((m) => m.id === activeEntry.model.trim());
+  const isPresetModel = mergedModelOptions.some((m) => m.id === activeEntry.model.trim());
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -303,9 +408,37 @@ export function SettingsView() {
           {/* Active Provider Fields: Base URL, Model AI Chat, API Key */}
           <div className="bg-[#F4F7FA] border border-[#DCE3EC] rounded-xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-[#1B2230]">
-                Konfigurasi {activeProviderDef.name}
-              </h3>
+              <div className="flex flex-wrap items-center gap-3">
+                <h3 className="text-sm font-bold text-[#1B2230]">
+                  Konfigurasi {activeProviderDef.name}
+                </h3>
+                {(activeProviderDef.docsUrl || activeProviderDef.modelsUrl) && (
+                  <div className="flex items-center gap-2.5 text-[11px]">
+                    {activeProviderDef.docsUrl && (
+                      <a
+                        href={activeProviderDef.docsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[#0C7D9B] hover:underline"
+                      >
+                        Docs API
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    {activeProviderDef.modelsUrl && activeProviderDef.modelsUrl !== activeProviderDef.docsUrl && (
+                      <a
+                        href={activeProviderDef.modelsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[#0C7D9B] hover:underline"
+                      >
+                        Daftar Model
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
               {activeProviderDef.defaultBaseUrl &&
                 activeEntry.baseUrl.trim() !== activeProviderDef.defaultBaseUrl && (
                   <button
@@ -333,16 +466,31 @@ export function SettingsView() {
                 />
                 <p className="text-[11px] text-[#5A667A] mt-1">
                   {aiState.activeProvider === 'google-gemini'
-                    ? 'Default Google Gemini API atau isi URL proxy kustom Anda (tambahkan /v1 jika proxy memakai format OpenAI).'
-                    : 'Endpoint dasar provider (otomatis dipanggil ke /chat/completions jika belum dicantumkan).'}
+                    ? 'Default Google Gemini API (https://generativelanguage.googleapis.com) atau isi URL proxy kustom Anda (tambahkan /v1 atau /openai jika proxy memakai format OpenAI).'
+                    : `Endpoint dasar provider (otomatis dinormalisasi dan dipanggil ke /chat/completions). Default: ${activeProviderDef.defaultBaseUrl || 'URL proxy kustom Anda'}.`}
                 </p>
               </div>
 
               {/* Model AI Chat */}
               <div>
-                <label className="block text-xs font-semibold text-[#1B2230] mb-1">
-                  Model AI Chat
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-[#1B2230]">
+                    Model AI Chat
+                  </label>
+                  <button
+                    type="button"
+                    disabled={loadingModels}
+                    onClick={handleLoadLiveModels}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C7D9B] hover:underline disabled:opacity-60"
+                  >
+                    {loadingModels ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3 h-3" />
+                    )}
+                    Muat Model Live
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={activeEntry.model}
@@ -352,7 +500,7 @@ export function SettingsView() {
                 />
                 <div className="mt-2">
                   <label className="block text-[11px] text-[#5A667A] mb-1">
-                    Atau pilih cepat preset model {activeProviderDef.name}:
+                    Atau pilih cepat model {activeProviderDef.name}:
                   </label>
                   <select
                     value={isPresetModel ? activeEntry.model.trim() : '__custom__'}
@@ -363,7 +511,7 @@ export function SettingsView() {
                     }}
                     className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCE3EC] rounded-lg focus:outline-none focus:border-[#0C7D9B]"
                   >
-                    {activeProviderDef.suggestedModels.map((m) => (
+                    {mergedModelOptions.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.label}
                       </option>
@@ -453,7 +601,7 @@ export function SettingsView() {
                   ) : (
                     <PlugZap className="w-3.5 h-3.5" />
                   )}
-                  Tes Koneksi &amp; Model
+                  Uji Koneksi &amp; Simpan
                 </button>
                 <button
                   type="submit"

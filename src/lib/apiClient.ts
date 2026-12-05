@@ -202,6 +202,23 @@ export async function testAIConnection(
   return payload as AIResponseEnvelope<{ reply: string }>;
 }
 
+export async function fetchProviderModels(
+  aiConfig: RuntimeAIConfigPayload
+): Promise<string[]> {
+  const session = await resolveAuthSession();
+  const res = await postAuthorizedJson(
+    '/api/ai/models',
+    { aiConfig },
+    session
+  );
+
+  const payload = (await res.json().catch(() => ({}))) as { models?: string[]; error?: string };
+  if (!res.ok) {
+    throw new Error(payload?.error || 'Gagal memuat daftar model dari provider.');
+  }
+  return Array.isArray(payload.models) ? payload.models : [];
+}
+
 export async function callAIEndpoint<T>(params: {
   endpoint: string;
   body: Record<string, unknown>;

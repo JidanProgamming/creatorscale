@@ -180,6 +180,7 @@ export function AIAssistantView() {
         content: m.content,
       }));
 
+      const liveAiConfig = getActiveRuntimeAIConfig(user.uid, userProfile);
       const res = await callAIEndpoint<{ reply: string }>({
         endpoint: '/api/ai/chat',
         body: {
@@ -189,9 +190,9 @@ export function AIAssistantView() {
           product: toProductPayload(selectedProduct),
           channel: toChannelPayload(selectedChannel),
           imageDataUrl: imageToSend || undefined,
-          model: activeAiConfig.model,
+          model: liveAiConfig.model,
         },
-        aiConfig: activeAiConfig,
+        aiConfig: liveAiConfig,
         toolType: 'assistant',
         platform: selectedBusiness?.primaryPlatform || 'Umum',
         title: text.slice(0, 80),
