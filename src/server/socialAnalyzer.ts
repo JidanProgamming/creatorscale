@@ -3,11 +3,11 @@ import {
   AIProviderHttpError,
   fetchGroundedUrlContext,
   getAIProvider,
-  ImageAttachment,
   parseDataUrlToImageAttachment,
-  RuntimeAIOptions,
 } from './aiProvider.ts';
-import { buildContextBlock, BusinessContextInput, ProductContextInput, SYSTEM_MARKETING_INSTRUCTION } from './prompts.ts';
+import type { ImageAttachment, RuntimeAIOptions } from './aiProvider.ts';
+import { buildContextBlock, SYSTEM_MARKETING_INSTRUCTION } from './prompts.ts';
+import type { BusinessContextInput, ProductContextInput } from './prompts.ts';
 import type { ChannelSourceMethod, SocialChannelAnalysisOutput, SocialPlatform } from '../types/marketscale.ts';
 
 const YOUTUBE_ALLOWED_HOSTS = new Set([

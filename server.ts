@@ -1,33 +1,36 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
-import express, { Request, Response } from 'express';
+import express from 'express';
+import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Type } from '@google/genai';
 import {
   requireAuth,
-  AuthRequest,
   issueDemoToken,
   issueLocalToken,
   sanitizeLocalUid,
   DEMO_USER_UID,
 } from './src/server/authMiddleware.ts';
+import type { AuthRequest } from './src/server/authMiddleware.ts';
 import {
   AIProviderHttpError,
   fetchAvailableModels,
   getAIProvider,
   parseDataUrlToImageAttachment,
-  RuntimeAIOptions,
 } from './src/server/aiProvider.ts';
+import type { RuntimeAIOptions } from './src/server/aiProvider.ts';
 import { sanitizeAssistantPlainText } from './src/lib/textSanitizer.ts';
 import {
   buildContextBlock,
   SYSTEM_MARKETING_INSTRUCTION,
+  formatCurrencyIDR,
+} from './src/server/prompts.ts';
+import type {
   BusinessContextInput,
   ProductContextInput,
   ChannelContextInput,
-  formatCurrencyIDR,
 } from './src/server/prompts.ts';
 import { analyzeSocialChannel } from './src/server/socialAnalyzer.ts';
 import {
@@ -1478,6 +1481,26 @@ app.post('/api/composio/sync-channel', requireAuth, async (req: AuthRequest, res
 });
 
 async function startServer() {
+  // Ensure unknown /api routes and JSON parse errors always return JSON instead of HTML
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+  app.use((err: unknown, req: Request, res: Response, next: (err?: unknown) => void) => {
+    if (req.path.startsWith('/api')) {
+      const status =
+        typeof (err as { status?: number })?.status === 'number'
+          ? (err as { status: number }).status
+          : 400;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Permintaan ke server API tidak valid.';
+      res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+      return;
+    }
+    next(err);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

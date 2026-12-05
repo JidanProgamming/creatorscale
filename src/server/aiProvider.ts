@@ -1,10 +1,11 @@
-import { GoogleGenAI, Schema, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
+import type { Schema } from '@google/genai';
 import {
-  AIProviderId,
   getProviderDefinition,
   isValidAIProviderId,
   normalizeProviderBaseUrl,
 } from '../lib/aiProviders.ts';
+import type { AIProviderId } from '../lib/aiProviders.ts';
 
 export interface ImageAttachment {
   mimeType: string;

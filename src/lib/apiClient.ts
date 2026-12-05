@@ -1,7 +1,13 @@
 import { DEMO_UID } from './demoData';
 import { recordGenerationAndUsage } from '../services/dataService';
 import { getActiveSession } from '../services/sessionService';
-import { getActiveRuntimeAIConfig, RuntimeAIConfigPayload } from './aiProviders';
+import { sanitizeAssistantPlainText } from './textSanitizer';
+import {
+  getActiveRuntimeAIConfig,
+  getProviderDefinition,
+  normalizeProviderBaseUrl,
+  RuntimeAIConfigPayload,
+} from './aiProviders';
 import {
   BusinessProfile,
   ComposioConnectionItem,
@@ -23,6 +29,18 @@ export interface AIResponseEnvelope<T> {
   };
 }
 
+class LocalApiSessionError extends Error {
+  backendUnavailable: boolean;
+  status?: number;
+
+  constructor(message: string, opts: { backendUnavailable: boolean; status?: number }) {
+    super(message);
+    this.name = 'LocalApiSessionError';
+    this.backendUnavailable = opts.backendUnavailable;
+    this.status = opts.status;
+  }
+}
+
 // Short-lived API tokens held strictly in JS memory (never localStorage)
 let cachedDemoToken: { token: string; expiresAtMs: number } | null = null;
 let cachedLocalToken: { uid: string; token: string; expiresAtMs: number } | null = null;
@@ -32,24 +50,121 @@ export function clearApiClientTokenCache(): void {
   cachedLocalToken = null;
 }
 
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function readResponsePayload(res: Response): Promise<{
+  json: Record<string, unknown> | null;
+  rawText: string;
+  looksLikeHtml: boolean;
+}> {
+  const rawText = await res.text().catch(() => '');
+  const trimmed = rawText.trim();
+  const looksLikeHtml =
+    /^\s*</.test(trimmed) || /<!doctype|<html/i.test(trimmed.slice(0, 300));
+  if (!trimmed || looksLikeHtml) {
+    return { json: null, rawText, looksLikeHtml };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed && typeof parsed === 'object') {
+      return { json: parsed as Record<string, unknown>, rawText, looksLikeHtml: false };
+    }
+  } catch {
+    // non-JSON response
+  }
+  return { json: null, rawText, looksLikeHtml: false };
+}
+
+function isRetryableGatewayStatus(status: number, hasJsonError: boolean): boolean {
+  if (hasJsonError) return false;
+  return status === 502 || status === 503 || status === 504;
+}
+
+async function fetchSessionToken(params: {
+  endpoint: string;
+  body?: Record<string, unknown>;
+  fallbackError: string;
+}): Promise<{ token: string; expiresInSec: number }> {
+  const retryDelaysMs = [350, 800];
+  let lastError: LocalApiSessionError | null = null;
+
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      const res = await fetch(params.endpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: params.body ? JSON.stringify(params.body) : undefined,
+      });
+
+      const { json, looksLikeHtml } = await readResponsePayload(res);
+      const token = typeof json?.token === 'string' ? json.token : '';
+      const expiresInSec = typeof json?.expiresInSec === 'number' ? json.expiresInSec : 7200;
+      const serverError = typeof json?.error === 'string' ? json.error.trim() : '';
+
+      if (res.ok && token) {
+        return { token, expiresInSec };
+      }
+
+      if (res.status === 404 || res.status === 405 || res.status === 501 || looksLikeHtml) {
+        throw new LocalApiSessionError(
+          `Server API lokal tidak tersedia pada alamat ini (HTTP ${res.status}${looksLikeHtml ? ', halaman HTML diterima' : ''}).`,
+          { backendUnavailable: true, status: res.status }
+        );
+      }
+
+      if (attempt < retryDelaysMs.length && isRetryableGatewayStatus(res.status, Boolean(serverError))) {
+        await waitMs(retryDelaysMs[attempt]);
+        continue;
+      }
+
+      const isGatewayDown = !serverError && (res.status === 502 || res.status === 503 || res.status === 504);
+      throw new LocalApiSessionError(
+        serverError || `${params.fallbackError} (HTTP ${res.status}).`,
+        { backendUnavailable: isGatewayDown, status: res.status }
+      );
+    } catch (err) {
+      if (err instanceof LocalApiSessionError) {
+        lastError = err;
+        if (!err.backendUnavailable || attempt >= retryDelaysMs.length) {
+          throw err;
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : 'Koneksi jaringan gagal.';
+        lastError = new LocalApiSessionError(
+          `Tidak dapat menghubungi server API lokal (${msg}).`,
+          { backendUnavailable: true }
+        );
+        if (attempt >= retryDelaysMs.length) {
+          throw lastError;
+        }
+      }
+      await waitMs(retryDelaysMs[attempt]);
+    }
+  }
+
+  throw lastError || new LocalApiSessionError(params.fallbackError, { backendUnavailable: true });
+}
+
 async function fetchDemoToken(forceRefresh = false): Promise<string> {
   const now = Date.now();
   if (!forceRefresh && cachedDemoToken && cachedDemoToken.expiresAtMs - 60_000 > now) {
     return cachedDemoToken.token;
   }
-  const res = await fetch('/api/auth/demo-token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+  const { token, expiresInSec } = await fetchSessionToken({
+    endpoint: '/api/auth/demo-token',
+    fallbackError: 'Gagal memulai sesi AI akun demo',
   });
-  const data = (await res.json().catch(() => ({}))) as { token?: string; expiresInSec?: number; error?: string };
-  if (!res.ok || !data.token) {
-    throw new Error(data.error || 'Gagal memulai sesi AI akun demo.');
-  }
   cachedDemoToken = {
-    token: data.token,
-    expiresAtMs: now + (data.expiresInSec || 7200) * 1000,
+    token,
+    expiresAtMs: now + expiresInSec * 1000,
   };
-  return data.token;
+  return token;
 }
 
 async function fetchLocalApiToken(uid: string, forceRefresh = false): Promise<string> {
@@ -62,21 +177,17 @@ async function fetchLocalApiToken(uid: string, forceRefresh = false): Promise<st
   ) {
     return cachedLocalToken.token;
   }
-  const res = await fetch('/api/auth/local-token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId: uid }),
+  const { token, expiresInSec } = await fetchSessionToken({
+    endpoint: '/api/auth/local-token',
+    body: { userId: uid },
+    fallbackError: 'Gagal memulai sesi API lokal',
   });
-  const data = (await res.json().catch(() => ({}))) as { token?: string; expiresInSec?: number; error?: string };
-  if (!res.ok || !data.token) {
-    throw new Error(data.error || 'Gagal memulai sesi API lokal.');
-  }
   cachedLocalToken = {
     uid,
-    token: data.token,
-    expiresAtMs: now + (data.expiresInSec || 7200) * 1000,
+    token,
+    expiresAtMs: now + expiresInSec * 1000,
   };
-  return data.token;
+  return token;
 }
 
 async function resolveAuthSession(): Promise<{
@@ -106,8 +217,10 @@ async function postAuthorizedJson(
 ): Promise<Response> {
   let res = await fetch(endpoint, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
       Authorization: session.authHeaderValue,
     },
     body: JSON.stringify(body),
@@ -119,8 +232,10 @@ async function postAuthorizedJson(
       : `Bearer ${await fetchLocalApiToken(session.activeUid, true)}`;
     res = await fetch(endpoint, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'application/json',
         Authorization: refreshedHeader,
       },
       body: JSON.stringify(body),
@@ -128,6 +243,290 @@ async function postAuthorizedJson(
   }
 
   return res;
+}
+
+// ============================================================================
+// Direct Browser Fallback (strictly ONLY when /api backend is unavailable AND
+// user provided their OWN custom API key — never uses any server secret)
+// ============================================================================
+
+function parseDataUrlParts(dataUrl?: string): { mimeType: string; base64Data: string } | null {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!match) return null;
+  return {
+    mimeType: match[1] === 'image/jpg' ? 'image/jpeg' : match[1],
+    base64Data: match[2],
+  };
+}
+
+function isGeminiNativeMode(aiConfig: RuntimeAIConfigPayload): boolean {
+  if (aiConfig.provider !== 'google-gemini') return false;
+  const base = normalizeProviderBaseUrl('google-gemini', aiConfig.baseUrl || '');
+  return (
+    !base ||
+    base === 'https://generativelanguage.googleapis.com' ||
+    (!base.endsWith('/v1') && !base.endsWith('/chat/completions') && !base.endsWith('/openai'))
+  );
+}
+
+function extractDirectErrorText(rawBody: string): string {
+  if (!rawBody) return '';
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      error?: { message?: string } | string;
+      message?: string;
+      detail?: string;
+    };
+    if (typeof parsed.error === 'string') return parsed.error;
+    if (parsed.error && typeof parsed.error === 'object' && parsed.error.message) {
+      return parsed.error.message;
+    }
+    if (typeof parsed.message === 'string') return parsed.message;
+    if (typeof parsed.detail === 'string') return parsed.detail;
+  } catch {
+    // non-json
+  }
+  return rawBody.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+}
+
+async function directFetchProviderChat(params: {
+  aiConfig: RuntimeAIConfigPayload;
+  systemInstruction: string;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  message: string;
+  imageDataUrl?: string;
+}): Promise<AIResponseEnvelope<{ reply: string }>> {
+  const start = Date.now();
+  const def = getProviderDefinition(params.aiConfig.provider);
+  const apiKey = (params.aiConfig.apiKey || '').trim();
+  if (!apiKey) {
+    throw new Error(
+      `Server backend /api tidak tersedia pada deployment ini. Masukkan API Key ${def.name} Anda sendiri di Settings untuk terhubung langsung.`
+    );
+  }
+
+  const normalizedBase = normalizeProviderBaseUrl(
+    params.aiConfig.provider,
+    params.aiConfig.baseUrl || def.defaultBaseUrl
+  );
+  const model = (params.aiConfig.model || def.defaultModel).trim();
+  if (!normalizedBase || !model) {
+    throw new Error(`Lengkapi Base URL dan Model AI Chat untuk ${def.name} terlebih dahulu.`);
+  }
+
+  const img = parseDataUrlParts(params.imageDataUrl);
+
+  try {
+    if (isGeminiNativeMode(params.aiConfig)) {
+      const cleanBase = normalizedBase.replace(/\/+$/, '');
+      const endpoint = `${cleanBase}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const historyText = params.history
+        .slice(-10)
+        .map((m) => `${m.role === 'user' ? 'Pengguna' : 'CreatorScale AI'}: ${m.content}`)
+        .join('\n\n');
+      const fullPrompt = historyText
+        ? `Riwayat Percakapan Sebelumnya:\n${historyText}\n\nPertanyaan/Instruksi Terbaru Pengguna:\n${params.message}`
+        : params.message;
+
+      const parts: Array<Record<string, unknown>> = [];
+      if (img) {
+        parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64Data } });
+      }
+      parts.push({ text: fullPrompt });
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: params.systemInstruction }] },
+          contents: [{ role: 'user', parts }],
+        }),
+      });
+
+      const raw = await res.text();
+      if (!res.ok) {
+        throw new Error(
+          `Gagal menghubungi ${def.name} (HTTP ${res.status}): ${extractDirectErrorText(raw) || 'Periksa API Key dan nama model.'}`
+        );
+      }
+
+      const json = JSON.parse(raw) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+      };
+      const reply = (json.candidates?.[0]?.content?.parts || [])
+        .map((p) => p.text || '')
+        .join('\n')
+        .trim();
+      if (!reply) {
+        throw new Error(`Model ${model} pada ${def.name} tidak mengembalikan jawaban.`);
+      }
+
+      return {
+        result: { reply },
+        meta: {
+          model,
+          provider: params.aiConfig.provider,
+          tokensInput: Number(json.usageMetadata?.promptTokenCount ?? 0) || 0,
+          tokensOutput: Number(json.usageMetadata?.candidatesTokenCount ?? 0) || 0,
+          durationMs: Date.now() - start,
+        },
+      };
+    }
+
+    const cleanBase = normalizedBase.replace(/\/+$/, '');
+    const endpoint = cleanBase.endsWith('/chat/completions')
+      ? cleanBase
+      : `${cleanBase}/chat/completions`;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (params.aiConfig.provider === 'openrouter') {
+      headers['X-Title'] = 'CreatorScale';
+    }
+
+    const latestContent: unknown = img
+      ? [
+          { type: 'text', text: params.message },
+          {
+            type: 'image_url',
+            image_url: { url: `data:${img.mimeType};base64,${img.base64Data}` },
+          },
+        ]
+      : params.message;
+
+    const messages = [
+      { role: 'system', content: params.systemInstruction },
+      ...params.history.slice(-10).map((m) => ({ role: m.role, content: m.content })),
+      { role: 'user', content: latestContent },
+    ];
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model, messages, stream: false }),
+    });
+
+    const raw = await res.text();
+    if (!res.ok) {
+      throw new Error(
+        `Gagal menghubungi ${def.name} (HTTP ${res.status}): ${extractDirectErrorText(raw) || 'Periksa Base URL, Model AI Chat, dan API Key.'}`
+      );
+    }
+
+    const json = JSON.parse(raw) as {
+      choices?: Array<{ message?: { content?: string | Array<{ text?: string }> }; text?: string }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      error?: { message?: string } | string;
+    };
+    if (json.error) {
+      throw new Error(extractDirectErrorText(raw) || `Provider ${def.name} mengembalikan error.`);
+    }
+
+    const content = json.choices?.[0]?.message?.content;
+    const reply = (
+      typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+        ? content.map((p) => p.text || '').join('\n')
+        : json.choices?.[0]?.text || ''
+    ).trim();
+
+    if (!reply) {
+      throw new Error(`Model ${model} pada ${def.name} tidak mengembalikan jawaban.`);
+    }
+
+    return {
+      result: { reply },
+      meta: {
+        model,
+        provider: params.aiConfig.provider,
+        tokensInput: Number(json.usage?.prompt_tokens ?? 0) || 0,
+        tokensOutput: Number(json.usage?.completion_tokens ?? 0) || 0,
+        durationMs: Date.now() - start,
+      },
+    };
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        `Server backend /api tidak aktif dan browser memblokir koneksi langsung ke ${def.name} (CORS). Pastikan aplikasi dijalankan dengan server Node (npm start).`
+      );
+    }
+    throw err;
+  }
+}
+
+async function directFetchProviderModels(aiConfig: RuntimeAIConfigPayload): Promise<string[]> {
+  const def = getProviderDefinition(aiConfig.provider);
+  const apiKey = (aiConfig.apiKey || '').trim();
+  if (!apiKey) {
+    throw new Error(
+      `Server backend /api tidak tersedia. Masukkan API Key ${def.name} terlebih dahulu untuk memuat model.`
+    );
+  }
+
+  const normalizedBase = normalizeProviderBaseUrl(
+    aiConfig.provider,
+    aiConfig.baseUrl || def.defaultBaseUrl
+  );
+  if (!normalizedBase) {
+    throw new Error(`Base URL untuk ${def.name} belum diisi.`);
+  }
+
+  try {
+    if (isGeminiNativeMode(aiConfig)) {
+      const cleanBase = normalizedBase.replace(/\/+$/, '');
+      const res = await fetch(`${cleanBase}/v1beta/models`, {
+        headers: { Accept: 'application/json', 'x-goog-api-key': apiKey },
+      });
+      if (!res.ok) {
+        const raw = await res.text();
+        throw new Error(extractDirectErrorText(raw) || `Gagal memuat model Gemini (HTTP ${res.status}).`);
+      }
+      const json = (await res.json()) as { models?: Array<{ name?: string }> };
+      const ids = (json.models || [])
+        .map((m) => (m.name || '').replace(/^models\//, '').trim())
+        .filter(Boolean);
+      return ids.length > 0 ? ids.slice(0, 80) : def.suggestedModels.map((m) => m.id);
+    }
+
+    const cleanBase = normalizedBase.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+    const modelsUrl = cleanBase.endsWith('/models') ? cleanBase : `${cleanBase}/models`;
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (aiConfig.provider === 'openrouter') {
+      headers['X-Title'] = 'CreatorScale';
+    }
+    const res = await fetch(modelsUrl, { headers });
+    const raw = await res.text();
+    if (!res.ok) {
+      throw new Error(extractDirectErrorText(raw) || `Gagal memuat model ${def.name} (HTTP ${res.status}).`);
+    }
+    const parsed = JSON.parse(raw) as { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
+    const list = Array.isArray(parsed.data)
+      ? parsed.data.map((m) => m?.id || '')
+      : Array.isArray(parsed.models)
+      ? parsed.models.map((m) => m?.id || m?.name || '')
+      : [];
+    const cleaned = Array.from(new Set(list.map((s) => s.trim()).filter(Boolean)));
+    return cleaned.length > 0 ? cleaned.slice(0, 150) : def.suggestedModels.map((m) => m.id);
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        `Server backend /api tidak aktif dan browser memblokir permintaan daftar model ke ${def.name} (CORS).`
+      );
+    }
+    throw err;
+  }
 }
 
 export function toBusinessPayload(b?: BusinessProfile | null) {
@@ -185,38 +584,75 @@ export function toChannelPayload(ch?: SocialChannel | null) {
 export async function testAIConnection(
   aiConfig: RuntimeAIConfigPayload
 ): Promise<AIResponseEnvelope<{ reply: string }>> {
-  const session = await resolveAuthSession();
-  const res = await postAuthorizedJson(
-    '/api/ai/test-connection',
-    {
-      aiConfig,
-      model: aiConfig.model,
-    },
-    session
-  );
+  try {
+    const session = await resolveAuthSession();
+    const res = await postAuthorizedJson(
+      '/api/ai/test-connection',
+      {
+        aiConfig,
+        model: aiConfig.model,
+      },
+      session
+    );
 
-  const payload = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Koneksi ke provider AI gagal. Periksa Base URL, Model AI Chat, dan API Key.');
+    const { json, looksLikeHtml } = await readResponsePayload(res);
+    if (res.status === 404 || res.status === 405 || res.status === 501 || looksLikeHtml) {
+      throw new LocalApiSessionError(
+        `Endpoint /api/ai/test-connection tidak tersedia (HTTP ${res.status}).`,
+        { backendUnavailable: true, status: res.status }
+      );
+    }
+    if (!res.ok) {
+      const serverErr = typeof json?.error === 'string' ? json.error : '';
+      throw new Error(
+        serverErr ||
+          `Koneksi ke provider AI gagal (HTTP ${res.status}). Periksa Base URL, Model AI Chat, dan API Key.`
+      );
+    }
+    return json as unknown as AIResponseEnvelope<{ reply: string }>;
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable && aiConfig.apiKey?.trim()) {
+      return await directFetchProviderChat({
+        aiConfig,
+        systemInstruction: 'Anda adalah asisten verifikasi koneksi API. Balas singkat dalam 1 kalimat.',
+        history: [],
+        message: 'Halo, balas singkat saja: Koneksi AI berhasil.',
+      });
+    }
+    throw err;
   }
-  return payload as AIResponseEnvelope<{ reply: string }>;
 }
 
 export async function fetchProviderModels(
   aiConfig: RuntimeAIConfigPayload
 ): Promise<string[]> {
-  const session = await resolveAuthSession();
-  const res = await postAuthorizedJson(
-    '/api/ai/models',
-    { aiConfig },
-    session
-  );
+  try {
+    const session = await resolveAuthSession();
+    const res = await postAuthorizedJson(
+      '/api/ai/models',
+      { aiConfig },
+      session
+    );
 
-  const payload = (await res.json().catch(() => ({}))) as { models?: string[]; error?: string };
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Gagal memuat daftar model dari provider.');
+    const { json, looksLikeHtml } = await readResponsePayload(res);
+    if (res.status === 404 || res.status === 405 || res.status === 501 || looksLikeHtml) {
+      throw new LocalApiSessionError(
+        `Endpoint /api/ai/models tidak tersedia (HTTP ${res.status}).`,
+        { backendUnavailable: true, status: res.status }
+      );
+    }
+    if (!res.ok) {
+      const serverErr = typeof json?.error === 'string' ? json.error : '';
+      throw new Error(serverErr || `Gagal memuat daftar model dari provider (HTTP ${res.status}).`);
+    }
+    const models = (json as { models?: unknown } | null)?.models;
+    return Array.isArray(models) ? (models as string[]) : [];
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable && aiConfig.apiKey?.trim()) {
+      return await directFetchProviderModels(aiConfig);
+    }
+    throw err;
   }
-  return Array.isArray(payload.models) ? payload.models : [];
 }
 
 export async function callAIEndpoint<T>(params: {
@@ -231,64 +667,102 @@ export async function callAIEndpoint<T>(params: {
   skipHistory?: boolean;
   aiConfig?: RuntimeAIConfigPayload;
 }): Promise<AIResponseEnvelope<T>> {
-  const session = await resolveAuthSession();
-  const activeAiConfig = params.aiConfig || getActiveRuntimeAIConfig(session.activeUid);
-  const requestBody: Record<string, unknown> = {
-    ...params.body,
-    aiConfig: activeAiConfig,
-    model: activeAiConfig.model || params.body.model,
-  };
-
-  const res = await postAuthorizedJson(params.endpoint, requestBody, session);
-
-  const payload = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const errMsg = payload?.error || 'Konten gagal dibuat. Data yang Anda masukkan tetap tersimpan.';
-    if (!params.skipHistory) {
-      await recordGenerationAndUsage({
-        uid: session.activeUid,
-        businessId: params.businessId || '',
-        productId: params.productId || '',
-        toolType: params.toolType,
-        platform: params.platform,
-        title: params.title,
-        inputSummary: params.inputSummary,
-        outputData: { error: errMsg },
-        model: String(activeAiConfig.model || params.body.model || 'gemini-4-hydrogen'),
-        provider: activeAiConfig.provider || 'google-gemini',
-        tokensInput: 0,
-        tokensOutput: 0,
-        durationMs: 0,
-        status: 'failed',
-        errorMessage: errMsg,
-      }).catch(() => {});
-    }
-    throw new Error(errMsg);
+  const localSession = await getActiveSession();
+  if (!localSession) {
+    throw new Error('Silakan masuk terlebih dahulu untuk menggunakan AI.');
   }
+  const activeUid = localSession.userId;
+  const activeAiConfig = params.aiConfig || getActiveRuntimeAIConfig(activeUid);
 
-  const data = payload as AIResponseEnvelope<T>;
-  if (!params.skipHistory) {
+  const recordUsage = async (status: 'success' | 'failed', errMsg?: string, envelope?: AIResponseEnvelope<T>) => {
+    if (params.skipHistory) return;
     await recordGenerationAndUsage({
-      uid: session.activeUid,
+      uid: activeUid,
       businessId: params.businessId || '',
       productId: params.productId || '',
       toolType: params.toolType,
       platform: params.platform,
       title: params.title,
       inputSummary: params.inputSummary,
-      outputData: (data.result as Record<string, unknown>) || {},
-      model: data.meta.model,
-      provider: data.meta.provider,
-      tokensInput: data.meta.tokensInput,
-      tokensOutput: data.meta.tokensOutput,
-      durationMs: data.meta.durationMs,
-      status: 'success',
+      outputData:
+        status === 'success'
+          ? ((envelope?.result as Record<string, unknown>) || {})
+          : { error: errMsg || 'Gagal' },
+      model: envelope?.meta.model || String(activeAiConfig.model || params.body.model || 'gemini-4-hydrogen'),
+      provider: envelope?.meta.provider || activeAiConfig.provider || 'google-gemini',
+      tokensInput: envelope?.meta.tokensInput || 0,
+      tokensOutput: envelope?.meta.tokensOutput || 0,
+      durationMs: envelope?.meta.durationMs || 0,
+      status,
+      errorMessage: errMsg,
     }).catch((err) => {
       console.error('Failed to record AI generation history:', err);
     });
-  }
+  };
 
-  return data;
+  try {
+    const session = await resolveAuthSession();
+    const requestBody: Record<string, unknown> = {
+      ...params.body,
+      aiConfig: activeAiConfig,
+      model: activeAiConfig.model || params.body.model,
+    };
+
+    const res = await postAuthorizedJson(params.endpoint, requestBody, session);
+    const { json, looksLikeHtml } = await readResponsePayload(res);
+
+    if (res.status === 404 || res.status === 405 || res.status === 501 || looksLikeHtml) {
+      throw new LocalApiSessionError(
+        `Endpoint ${params.endpoint} tidak tersedia (HTTP ${res.status}).`,
+        { backendUnavailable: true, status: res.status }
+      );
+    }
+
+    if (!res.ok) {
+      const serverErr = typeof json?.error === 'string' ? json.error : '';
+      const errMsg =
+        serverErr || `Konten gagal dibuat (HTTP ${res.status}). Data yang Anda masukkan tetap tersimpan.`;
+      await recordUsage('failed', errMsg);
+      throw new Error(errMsg);
+    }
+
+    const data = json as unknown as AIResponseEnvelope<T>;
+    await recordUsage('success', undefined, data);
+    return data;
+  } catch (err) {
+    // Allow AI Assistant chat to continue working directly if /api backend is unavailable and user supplied an API key
+    if (
+      params.endpoint === '/api/ai/chat' &&
+      err instanceof LocalApiSessionError &&
+      err.backendUnavailable &&
+      activeAiConfig.apiKey?.trim()
+    ) {
+      try {
+        const directRes = await directFetchProviderChat({
+          aiConfig: activeAiConfig,
+          systemInstruction:
+            'Anda adalah CreatorScale, asisten marketing profesional untuk UMKM Indonesia. Jawab dalam bahasa Indonesia yang jelas dan rapi tanpa simbol Markdown.',
+          history: Array.isArray(params.body.history)
+            ? (params.body.history as Array<{ role: 'user' | 'assistant'; content: string }>)
+            : [],
+          message: String(params.body.message || ''),
+          imageDataUrl: typeof params.body.imageDataUrl === 'string' ? params.body.imageDataUrl : undefined,
+        });
+        const cleanEnvelope = {
+          result: { reply: sanitizeAssistantPlainText(directRes.result.reply) },
+          meta: directRes.meta,
+        } as unknown as AIResponseEnvelope<T>;
+        await recordUsage('success', undefined, cleanEnvelope);
+        return cleanEnvelope;
+      } catch (directErr) {
+        const msg = directErr instanceof Error ? directErr.message : 'Gagal menghubungi AI.';
+        await recordUsage('failed', msg);
+        throw directErr;
+      }
+    }
+
+    throw err;
+  }
 }
 
 const COMPOSIO_KEY_STORAGE_PREFIX = 'creatorscale_composio_key_v1_';
@@ -324,6 +798,7 @@ async function composioAuthorizedFetch(
   const buildHeaders = (authHeader: string) => {
     const h: Record<string, string> = {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
       Authorization: authHeader,
     };
     if (options.customApiKey?.trim()) {
@@ -334,6 +809,7 @@ async function composioAuthorizedFetch(
 
   let res = await fetch(endpoint, {
     method: options.method,
+    credentials: 'same-origin',
     headers: buildHeaders(session.authHeaderValue),
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
@@ -344,6 +820,7 @@ async function composioAuthorizedFetch(
       : `Bearer ${await fetchLocalApiToken(session.activeUid, true)}`;
     res = await fetch(endpoint, {
       method: options.method,
+      credentials: 'same-origin',
       headers: buildHeaders(refreshedHeader),
       body: options.body ? JSON.stringify(options.body) : undefined,
     });

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 
 export const DEMO_USER_UID = 'demo-creatorscale-user';
 const LOCAL_TOKEN_SECRET =
