@@ -34,7 +34,7 @@ interface TestResultState {
 }
 
 export function SettingsView() {
-  const { user, isDemoMode, resetDemoData, userProfile, aiUsage, setActiveNav, notify } = useMarketScale();
+  const { user, isDemoMode, resetDemoData, userProfile, aiUsage, notify } = useMarketScale();
 
   const [name, setName] = useState(userProfile?.name || user?.username || user?.displayName || '');
   const [aiState, setAiState] = useState<StoredAIConfigState>(() => loadStoredAIConfig(user?.uid));
@@ -687,26 +687,6 @@ export function SettingsView() {
             </table>
           </div>
         )}
-      </section>
-
-      {/* Official Platform Integrations Notice */}
-      <section className="bg-white border border-[#DCE3EC] rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="text-base font-bold text-[#1B2230] flex items-center gap-2">
-            <PlugZap className="w-4 h-4 text-[#0C7D9B]" />
-            Integrasi Platform (YouTube Data API &amp; Instagram Graph API)
-          </h2>
-          <p className="text-xs text-[#5A667A] leading-relaxed max-w-2xl">
-            Hubungkan YouTube Data API v3 dan Instagram Graph API resmi untuk memantau analitik subscriber, views, Shorts, followers, reach, engagement, dan performa postingan langsung di Dashboard.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setActiveNav('integrations')}
-          className="inline-flex items-center px-4 py-2 rounded-lg bg-[#0C7D9B] hover:bg-[#09647D] text-white text-xs font-semibold shrink-0 self-start sm:self-center"
-        >
-          Buka Integrasi Platform
-        </button>
       </section>
 
       {/* Free Access Notice */}

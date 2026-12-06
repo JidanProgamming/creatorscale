@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMarketScale } from '../context/MarketScaleContext';
-import { callAIEndpoint, toBusinessPayload, toChannelPayload, toProductPayload } from '../lib/apiClient';
+import { callAIEndpoint, toBusinessPayload, toProductPayload } from '../lib/apiClient';
 import { getActiveRuntimeAIConfig } from '../lib/aiProviders';
 import { createCalendarItem, saveContentItem } from '../services/dataService';
 import { exportAsMarkdown, exportAsTxt } from '../lib/exportUtils';
@@ -61,7 +61,6 @@ export function RichOutputEditor({
     userProfile,
     selectedBusiness,
     selectedProduct,
-    selectedChannel,
     folders,
     notify,
   } = useMarketScale();
@@ -144,7 +143,6 @@ export function RichOutputEditor({
           targetPlatform: extra?.targetPlatform,
           business: toBusinessPayload(selectedBusiness),
           product: toProductPayload(selectedProduct),
-          channel: toChannelPayload(selectedChannel),
           model: runtimeConfig.model,
         },
         aiConfig: runtimeConfig,

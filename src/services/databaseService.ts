@@ -8,10 +8,7 @@ export type UserDataType =
   | 'saved_content'
   | 'calendar_item'
   | 'chat_session'
-  | 'chat_message'
-  | 'social_channel'
-  | 'youtube_analytics'
-  | 'instagram_analytics';
+  | 'chat_message';
 
 export interface LocalUserRecord {
   id: string;
@@ -47,7 +44,7 @@ export interface DatabaseChangeEvent {
 }
 
 const DB_NAME = 'creatorscale_local_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const STORE_USERS = 'users';
 export const STORE_SESSIONS = 'user_sessions';
@@ -143,6 +140,21 @@ function ensureSchema(db: IDBDatabase, tx: IDBTransaction | null): void {
   }
   if (!dataStore.indexNames.contains('by_userId_type')) {
     dataStore.createIndex('by_userId_type', ['userId', 'dataType'], { unique: false });
+  }
+
+  // Purge obsolete social_channel / youtube_analytics / instagram_analytics records while keeping all other user data intact
+  if (tx) {
+    const legacyTypes = new Set(['social_channel', 'youtube_analytics', 'instagram_analytics']);
+    const cursorReq = dataStore.openCursor();
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (!cursor) return;
+      const val = cursor.value as { dataType?: string } | undefined;
+      if (val?.dataType && legacyTypes.has(val.dataType)) {
+        cursor.delete();
+      }
+      cursor.continue();
+    };
   }
 }
 

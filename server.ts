@@ -30,34 +30,7 @@ import {
 import type {
   BusinessContextInput,
   ProductContextInput,
-  ChannelContextInput,
 } from './src/server/prompts.ts';
-import { analyzeSocialChannel } from './src/server/socialAnalyzer.ts';
-import {
-  disconnectInstagramForUser,
-  disconnectYouTubeForUser,
-  getAllPlatformStatusesForUser,
-  getInstagramStatusForUser,
-  getYouTubeStatusForUser,
-  resolveInstagramCredentials,
-  resolveYouTubeCredentials,
-  saveInstagramConfigForUser,
-  saveYouTubeConfigForUser,
-  setInstagramTestStateForUser,
-  setYouTubeTestStateForUser,
-} from './src/server/platformStore.ts';
-import {
-  fetchYouTubeChannelAnalytics,
-  parseYouTubeChannelInput,
-  testYouTubeApiConnection,
-  validateYouTubeApiKeyFormat,
-} from './src/server/youtubeService.ts';
-import {
-  fetchInstagramAccountAnalytics,
-  testInstagramApiConnection,
-  validateInstagramCredentialsInput,
-} from './src/server/instagramService.ts';
-import type { SocialPlatform } from './src/types/marketscale.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -303,7 +276,6 @@ app.post('/api/ai/ideas', requireAuth, async (req: AuthRequest, res: Response) =
     const {
       business,
       product,
-      channel,
       imageDataUrl,
       platform = 'Instagram',
       targetAudience = '',
@@ -316,7 +288,6 @@ app.post('/api/ai/ideas', requireAuth, async (req: AuthRequest, res: Response) =
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       imageDataUrl?: string;
       platform?: string;
       targetAudience?: string;
@@ -330,7 +301,7 @@ app.post('/api/ai/ideas', requireAuth, async (req: AuthRequest, res: Response) =
 
     const safeCount = Math.min(Math.max(Number(count) || 5, 3), 30);
     const image = parseDataUrlToImageAttachment(imageDataUrl);
-    const contextBlock = buildContextBlock(business, product, Boolean(image), channel);
+    const contextBlock = buildContextBlock(business, product, Boolean(image));
 
     const prompt = `${contextBlock}
 
@@ -404,7 +375,6 @@ app.post('/api/ai/content-plan', requireAuth, async (req: AuthRequest, res: Resp
     const {
       business,
       product,
-      channel,
       platform = 'Instagram & TikTok',
       targetAudience = '',
       goal = 'Konsistensi brand & peningkatan penjualan',
@@ -420,7 +390,6 @@ app.post('/api/ai/content-plan', requireAuth, async (req: AuthRequest, res: Resp
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       platform?: string;
       targetAudience?: string;
       goal?: string;
@@ -436,7 +405,7 @@ app.post('/api/ai/content-plan', requireAuth, async (req: AuthRequest, res: Resp
     };
 
     const safeDays = Math.min(Math.max(Number(daysCount) || 30, 7), 30);
-    const contextBlock = buildContextBlock(business, product, false, channel);
+    const contextBlock = buildContextBlock(business, product, false);
 
     const prompt = `${contextBlock}
 
@@ -516,7 +485,6 @@ app.post('/api/ai/caption', requireAuth, async (req: AuthRequest, res: Response)
     const {
       business,
       product,
-      channel,
       imageDataUrl,
       platform = 'Instagram',
       tone = 'Friendly',
@@ -532,7 +500,6 @@ app.post('/api/ai/caption', requireAuth, async (req: AuthRequest, res: Response)
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       imageDataUrl?: string;
       platform?: string;
       tone?: string;
@@ -548,7 +515,7 @@ app.post('/api/ai/caption', requireAuth, async (req: AuthRequest, res: Response)
     };
 
     const image = parseDataUrlToImageAttachment(imageDataUrl);
-    const contextBlock = buildContextBlock(business, product, Boolean(image), channel);
+    const contextBlock = buildContextBlock(business, product, Boolean(image));
 
     const prompt = `${contextBlock}
 
@@ -620,7 +587,6 @@ app.post('/api/ai/hooks', requireAuth, async (req: AuthRequest, res: Response) =
     const {
       business,
       product,
-      channel,
       imageDataUrl,
       theme = '',
       platform = 'TikTok / Reels',
@@ -634,7 +600,6 @@ app.post('/api/ai/hooks', requireAuth, async (req: AuthRequest, res: Response) =
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       imageDataUrl?: string;
       theme?: string;
       platform?: string;
@@ -649,7 +614,7 @@ app.post('/api/ai/hooks', requireAuth, async (req: AuthRequest, res: Response) =
 
     const safeCount = Math.min(Math.max(Number(count) || 12, 5), 20);
     const image = parseDataUrlToImageAttachment(imageDataUrl);
-    const contextBlock = buildContextBlock(business, product, Boolean(image), channel);
+    const contextBlock = buildContextBlock(business, product, Boolean(image));
 
     const prompt = `${contextBlock}
 
@@ -719,7 +684,6 @@ app.post('/api/ai/video-script', requireAuth, async (req: AuthRequest, res: Resp
     const {
       business,
       product,
-      channel,
       imageDataUrl,
       platform = 'TikTok & Instagram Reels',
       videoType = 'Product Promotion',
@@ -733,7 +697,6 @@ app.post('/api/ai/video-script', requireAuth, async (req: AuthRequest, res: Resp
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       imageDataUrl?: string;
       platform?: string;
       videoType?: string;
@@ -747,7 +710,7 @@ app.post('/api/ai/video-script', requireAuth, async (req: AuthRequest, res: Resp
     };
 
     const image = parseDataUrlToImageAttachment(imageDataUrl);
-    const contextBlock = buildContextBlock(business, product, Boolean(image), channel);
+    const contextBlock = buildContextBlock(business, product, Boolean(image));
 
     const prompt = `${contextBlock}
 
@@ -838,7 +801,6 @@ app.post('/api/ai/headline-cta', requireAuth, async (req: AuthRequest, res: Resp
     const {
       business,
       product,
-      channel,
       platform = 'Instagram & Landing Page',
       goal = 'Meningkatkan klik & konversi',
       tone = 'Persuasif',
@@ -849,7 +811,6 @@ app.post('/api/ai/headline-cta', requireAuth, async (req: AuthRequest, res: Resp
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       platform?: string;
       goal?: string;
       tone?: string;
@@ -859,7 +820,7 @@ app.post('/api/ai/headline-cta', requireAuth, async (req: AuthRequest, res: Resp
       aiConfig?: RuntimeAIOptions;
     };
 
-    const contextBlock = buildContextBlock(business, product, false, channel);
+    const contextBlock = buildContextBlock(business, product, false);
 
     const prompt = `${contextBlock}
 
@@ -947,7 +908,6 @@ app.post('/api/ai/promo', requireAuth, async (req: AuthRequest, res: Response) =
     const {
       business,
       product,
-      channel,
       promoType = 'Bundling',
       goal = 'Meningkatkan nilai transaksi rata-rata',
       period = 'Akhir pekan ini (Jumat - Minggu)',
@@ -961,7 +921,6 @@ app.post('/api/ai/promo', requireAuth, async (req: AuthRequest, res: Response) =
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       promoType?: string;
       goal?: string;
       period?: string;
@@ -974,7 +933,7 @@ app.post('/api/ai/promo', requireAuth, async (req: AuthRequest, res: Response) =
       aiConfig?: RuntimeAIOptions;
     };
 
-    const contextBlock = buildContextBlock(business, product, false, channel);
+    const contextBlock = buildContextBlock(business, product, false);
     const productPrice = Number(product?.price || 0);
     const minPrice = Number(minSafePrice || 0);
     const discountPct = Number(targetDiscountPercent || 0);
@@ -1070,7 +1029,6 @@ app.post('/api/ai/design-brief', requireAuth, async (req: AuthRequest, res: Resp
     const {
       business,
       product,
-      channel,
       imageDataUrl,
       designType = 'Instagram Feed',
       goal = 'Menarik perhatian calon pembeli',
@@ -1088,7 +1046,6 @@ app.post('/api/ai/design-brief', requireAuth, async (req: AuthRequest, res: Resp
     } = req.body as {
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       imageDataUrl?: string;
       designType?: string;
       goal?: string;
@@ -1106,7 +1063,7 @@ app.post('/api/ai/design-brief', requireAuth, async (req: AuthRequest, res: Resp
     };
 
     const image = parseDataUrlToImageAttachment(imageDataUrl);
-    const contextBlock = buildContextBlock(business, product, Boolean(image), channel);
+    const contextBlock = buildContextBlock(business, product, Boolean(image));
 
     const prompt = `${contextBlock}
 
@@ -1207,7 +1164,6 @@ app.post('/api/ai/rewrite', requireAuth, async (req: AuthRequest, res: Response)
       targetTone = '',
       business,
       product,
-      channel,
       model,
       aiConfig,
     } = req.body as {
@@ -1217,7 +1173,6 @@ app.post('/api/ai/rewrite', requireAuth, async (req: AuthRequest, res: Response)
       targetTone?: string;
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       model?: string;
       aiConfig?: RuntimeAIOptions;
     };
@@ -1243,7 +1198,7 @@ app.post('/api/ai/rewrite', requireAuth, async (req: AuthRequest, res: Response)
     };
 
     const instruction = actionMap[action] || actionMap.improve;
-    const contextBlock = buildContextBlock(business, product, false, channel);
+    const contextBlock = buildContextBlock(business, product, false);
 
     const prompt = `${contextBlock}
 
@@ -1303,7 +1258,6 @@ app.post('/api/ai/chat', requireAuth, async (req: AuthRequest, res: Response) =>
       history = [],
       business,
       product,
-      channel,
       imageDataUrl,
       model,
       aiConfig,
@@ -1312,7 +1266,6 @@ app.post('/api/ai/chat', requireAuth, async (req: AuthRequest, res: Response) =>
       history?: Array<{ role: 'user' | 'assistant'; content: string }>;
       business?: BusinessContextInput;
       product?: ProductContextInput;
-      channel?: ChannelContextInput;
       imageDataUrl?: string;
       model?: string;
       aiConfig?: RuntimeAIOptions;
@@ -1324,7 +1277,7 @@ app.post('/api/ai/chat', requireAuth, async (req: AuthRequest, res: Response) =>
     }
 
     const image = parseDataUrlToImageAttachment(imageDataUrl);
-    const contextBlock = buildContextBlock(business, product, Boolean(image), channel);
+    const contextBlock = buildContextBlock(business, product, Boolean(image));
 
     const systemInstruction = `${SYSTEM_MARKETING_INSTRUCTION}
 
@@ -1364,370 +1317,6 @@ ${contextBlock || '(Pengguna belum mengisi profil bisnis/produk; tetap berikan a
   } catch (err) {
     const mapped = mapAIErrorMessage(err);
     res.status(mapped.status).json({ error: mapped.message });
-  }
-});
-
-// 11. YouTube & Instagram Channel / Carousel Analyzer
-app.post('/api/ai/analyze-channel', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan analisis channel. Mohon tunggu sebentar.' });
-    return;
-  }
-
-  try {
-    const {
-      url,
-      platform,
-      sampleCaptions,
-      carouselNotes,
-      carouselImages,
-      business,
-      product,
-      model,
-      aiConfig,
-    } = req.body as {
-      url: string;
-      platform?: SocialPlatform;
-      sampleCaptions?: string;
-      carouselNotes?: string;
-      carouselImages?: string[];
-      business?: BusinessContextInput;
-      product?: ProductContextInput;
-      model?: string;
-      aiConfig?: RuntimeAIOptions;
-    };
-
-    const { analysis, meta } = await analyzeSocialChannel({
-      url,
-      platform,
-      sampleCaptions,
-      carouselNotes,
-      carouselImages,
-      business,
-      product,
-      model,
-      aiConfig,
-    });
-
-    res.json({ result: analysis, meta });
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    res.status(mapped.status).json({ error: mapped.message });
-  }
-});
-
-// 12. Official YouTube Data API v3 & Instagram Graph API Integration Routes
-app.get('/api/integrations/status', requireAuth, (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 60)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan status integrasi. Mohon tunggu sebentar.' });
-    return;
-  }
-  res.json(getAllPlatformStatusesForUser(uid));
-});
-
-app.post('/api/integrations/youtube/config', requireAuth, (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan konfigurasi YouTube.' });
-    return;
-  }
-
-  try {
-    const body = (req.body || {}) as { apiKey?: string; channelId?: string };
-    const existing = resolveYouTubeCredentials(uid);
-    const nextKeyRaw = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-    const nextChannelRaw = typeof body.channelId === 'string' ? body.channelId.trim() : '';
-
-    if (nextKeyRaw) {
-      validateYouTubeApiKeyFormat(nextKeyRaw);
-    } else if (!existing.apiKey) {
-      res.status(400).json({ error: 'YOUTUBE_API_KEY wajib diisi.' });
-      return;
-    }
-
-    if (nextChannelRaw) {
-      parseYouTubeChannelInput(nextChannelRaw);
-    }
-
-    saveYouTubeConfigForUser(uid, {
-      apiKey: nextKeyRaw || undefined,
-      channelId: typeof body.channelId === 'string' ? nextChannelRaw : undefined,
-    });
-
-    res.json(getYouTubeStatusForUser(uid));
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    res.status(mapped.status).json({ error: mapped.message });
-  }
-});
-
-app.post('/api/integrations/youtube/test', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak percobaan koneksi YouTube.' });
-    return;
-  }
-
-  try {
-    const body = (req.body || {}) as { apiKey?: string; channelId?: string };
-    const existing = resolveYouTubeCredentials(uid);
-    const apiKey = (typeof body.apiKey === 'string' ? body.apiKey.trim() : '') || existing.apiKey;
-    const channelId =
-      typeof body.channelId === 'string' ? body.channelId.trim() : existing.channelId;
-
-    if (!apiKey) {
-      res.status(400).json({
-        error: 'YOUTUBE_API_KEY belum tersedia. Masukkan API Key YouTube terlebih dahulu.',
-      });
-      return;
-    }
-
-    const testResult = await testYouTubeApiConnection({ apiKey, channelId });
-    saveYouTubeConfigForUser(uid, {
-      apiKey: typeof body.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : undefined,
-      channelId: testResult.resolvedChannelId || channelId,
-    });
-    setYouTubeTestStateForUser(uid, {
-      status: 'connected',
-      message: testResult.message,
-      channelId: testResult.resolvedChannelId || channelId,
-    });
-
-    res.json({
-      ok: true,
-      integration: getYouTubeStatusForUser(uid),
-      channelPreview: testResult.resolvedChannelId
-        ? {
-            channelId: testResult.resolvedChannelId,
-            channelName: testResult.channelName || '',
-          }
-        : undefined,
-    });
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    setYouTubeTestStateForUser(uid, {
-      status: 'error',
-      message: mapped.message,
-    });
-    res.status(mapped.status).json({
-      error: mapped.message,
-      integration: getYouTubeStatusForUser(uid),
-    });
-  }
-});
-
-app.post('/api/integrations/youtube/disconnect', requireAuth, (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan pemutusan integrasi YouTube.' });
-    return;
-  }
-  disconnectYouTubeForUser(uid);
-  res.json(getYouTubeStatusForUser(uid));
-});
-
-app.post('/api/integrations/youtube/sync', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan sinkronisasi YouTube. Mohon tunggu sebentar.' });
-    return;
-  }
-
-  try {
-    const body = (req.body || {}) as { channelId?: string; maxVideos?: number };
-    const creds = resolveYouTubeCredentials(uid);
-    if (!creds.apiKey) {
-      res.status(400).json({
-        error: 'YouTube Data API belum terhubung. Atur YOUTUBE_API_KEY di halaman Integrasi Platform.',
-      });
-      return;
-    }
-
-    const targetChannel =
-      (typeof body.channelId === 'string' ? body.channelId.trim() : '') || creds.channelId;
-    if (!targetChannel) {
-      res.status(400).json({
-        error:
-          'YouTube Channel ID atau @handle belum diisi. Masukkan di halaman Integrasi Platform atau pada filter YouTube.',
-      });
-      return;
-    }
-
-    const analytics = await fetchYouTubeChannelAnalytics({
-      apiKey: creds.apiKey,
-      channelId: targetChannel,
-      maxVideos: typeof body.maxVideos === 'number' ? body.maxVideos : 24,
-    });
-
-    setYouTubeTestStateForUser(uid, {
-      status: 'connected',
-      message: `Tersinkronisasi dengan channel "${analytics.channel.channelName}" (${analytics.channel.channelId}).`,
-      channelId: analytics.channel.channelId,
-    });
-
-    res.json({
-      analytics,
-      integration: getYouTubeStatusForUser(uid),
-    });
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    setYouTubeTestStateForUser(uid, {
-      status: 'error',
-      message: mapped.message,
-    });
-    res.status(mapped.status).json({
-      error: mapped.message,
-      integration: getYouTubeStatusForUser(uid),
-    });
-  }
-});
-
-app.post('/api/integrations/instagram/config', requireAuth, (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan konfigurasi Instagram.' });
-    return;
-  }
-
-  try {
-    const body = (req.body || {}) as { accessToken?: string; igUserId?: string };
-    const existing = resolveInstagramCredentials(uid);
-    const accessToken =
-      (typeof body.accessToken === 'string' ? body.accessToken.trim() : '') || existing.accessToken;
-    const igUserId =
-      (typeof body.igUserId === 'string' ? body.igUserId.trim() : '') || existing.igUserId;
-
-    validateInstagramCredentialsInput({ accessToken, igUserId });
-
-    saveInstagramConfigForUser(uid, {
-      accessToken:
-        typeof body.accessToken === 'string' && body.accessToken.trim()
-          ? body.accessToken.trim()
-          : undefined,
-      igUserId,
-    });
-
-    res.json(getInstagramStatusForUser(uid));
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    res.status(mapped.status).json({ error: mapped.message });
-  }
-});
-
-app.post('/api/integrations/instagram/test', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak percobaan koneksi Instagram.' });
-    return;
-  }
-
-  try {
-    const body = (req.body || {}) as { accessToken?: string; igUserId?: string };
-    const existing = resolveInstagramCredentials(uid);
-    const accessToken =
-      (typeof body.accessToken === 'string' ? body.accessToken.trim() : '') || existing.accessToken;
-    const igUserId =
-      (typeof body.igUserId === 'string' ? body.igUserId.trim() : '') || existing.igUserId;
-
-    if (!accessToken || !igUserId) {
-      res.status(400).json({
-        error: 'INSTAGRAM_ACCESS_TOKEN dan INSTAGRAM_USER_ID wajib diisi untuk menguji koneksi.',
-      });
-      return;
-    }
-
-    const testResult = await testInstagramApiConnection({ accessToken, igUserId });
-    saveInstagramConfigForUser(uid, {
-      accessToken:
-        typeof body.accessToken === 'string' && body.accessToken.trim()
-          ? body.accessToken.trim()
-          : undefined,
-      igUserId: testResult.igUserId,
-    });
-    setInstagramTestStateForUser(uid, {
-      status: 'connected',
-      message: testResult.message,
-      igUserId: testResult.igUserId,
-    });
-
-    res.json({
-      ok: true,
-      integration: getInstagramStatusForUser(uid),
-      profilePreview: {
-        username: testResult.username,
-        name: testResult.name,
-        igUserId: testResult.igUserId,
-      },
-    });
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    setInstagramTestStateForUser(uid, {
-      status: 'error',
-      message: mapped.message,
-    });
-    res.status(mapped.status).json({
-      error: mapped.message,
-      integration: getInstagramStatusForUser(uid),
-    });
-  }
-});
-
-app.post('/api/integrations/instagram/disconnect', requireAuth, (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan pemutusan integrasi Instagram.' });
-    return;
-  }
-  disconnectInstagramForUser(uid);
-  res.json(getInstagramStatusForUser(uid));
-});
-
-app.post('/api/integrations/instagram/sync', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan sinkronisasi Instagram. Mohon tunggu sebentar.' });
-    return;
-  }
-
-  try {
-    const body = (req.body || {}) as { days?: number };
-    const creds = resolveInstagramCredentials(uid);
-    if (!creds.accessToken || !creds.igUserId) {
-      res.status(400).json({
-        error:
-          'Instagram Graph API belum terhubung. Atur INSTAGRAM_ACCESS_TOKEN dan INSTAGRAM_USER_ID di halaman Integrasi Platform.',
-      });
-      return;
-    }
-
-    const analytics = await fetchInstagramAccountAnalytics({
-      accessToken: creds.accessToken,
-      igUserId: creds.igUserId,
-      days: typeof body.days === 'number' ? body.days : 30,
-    });
-
-    setInstagramTestStateForUser(uid, {
-      status: 'connected',
-      message: `Tersinkronisasi dengan akun @${analytics.profile.username || analytics.profile.userId}.`,
-      igUserId: analytics.profile.userId,
-    });
-
-    res.json({
-      analytics,
-      integration: getInstagramStatusForUser(uid),
-    });
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    setInstagramTestStateForUser(uid, {
-      status: 'error',
-      message: mapped.message,
-    });
-    res.status(mapped.status).json({
-      error: mapped.message,
-      integration: getInstagramStatusForUser(uid),
-    });
   }
 });
 

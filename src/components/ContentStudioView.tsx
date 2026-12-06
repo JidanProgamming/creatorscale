@@ -20,7 +20,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useMarketScale } from '../context/MarketScaleContext';
-import { callAIEndpoint, toBusinessPayload, toChannelPayload, toProductPayload } from '../lib/apiClient';
+import { callAIEndpoint, toBusinessPayload, toProductPayload } from '../lib/apiClient';
 import {
   getActiveRuntimeAIConfig,
   getProviderDefinition,
@@ -151,10 +151,6 @@ export function ContentStudioView() {
     selectedProductId,
     setSelectedProductId,
     selectedProduct,
-    channels,
-    selectedChannelId,
-    setSelectedChannelId,
-    selectedChannel,
     studioTool,
     setStudioTool,
     studioPrefill,
@@ -402,7 +398,6 @@ export function ContentStudioView() {
     const model = runtimeConfig.model || 'gemini-4-hydrogen';
     const businessPayload = toBusinessPayload(selectedBusiness);
     const productPayload = toProductPayload(selectedProduct);
-    const channelPayload = toChannelPayload(selectedChannel);
     const subjectLabel = selectedProduct?.name || selectedBusiness?.businessName || 'Bisnis UMKM';
 
     try {
@@ -412,7 +407,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             imageDataUrl: activeImageDataUrl || undefined,
             platform,
             targetAudience,
@@ -438,7 +432,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             platform,
             targetAudience,
             goal: planGoal,
@@ -467,7 +460,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             imageDataUrl: activeImageDataUrl || undefined,
             platform,
             tone,
@@ -497,7 +489,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             imageDataUrl: activeImageDataUrl || undefined,
             theme: extraHint || hookTheme,
             platform,
@@ -525,7 +516,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             imageDataUrl: activeImageDataUrl || undefined,
             platform,
             videoType: scriptVideoType,
@@ -552,7 +542,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             platform,
             goal: hcGoal,
             tone,
@@ -576,7 +565,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             promoType,
             goal: promoGoal,
             period: promoPeriod,
@@ -603,7 +591,6 @@ export function ContentStudioView() {
           body: {
             business: businessPayload,
             product: productPayload,
-            channel: channelPayload,
             imageDataUrl: activeImageDataUrl || undefined,
             designType: briefDesignType,
             goal: 'Menarik perhatian calon pembeli',
@@ -694,7 +681,7 @@ export function ContentStudioView() {
     <div className="space-y-5">
       {/* Shared Context Bar */}
       <section className="bg-white border border-[#DCE3EC] rounded-xl p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
           <div>
             <label className="block text-[11px] font-medium text-[#5A667A] mb-1">Bisnis</label>
             <select
@@ -722,22 +709,6 @@ export function ContentStudioView() {
               {products.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} {p.price > 0 ? `(${formatIDR(p.promoPrice || p.price)})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-medium text-[#5A667A] mb-1">Channel YT / IG</label>
-            <select
-              value={selectedChannelId}
-              onChange={(e) => setSelectedChannelId(e.target.value)}
-              className="w-full px-3 py-2 text-xs font-medium bg-[#F4F7FA] border border-[#DCE3EC] rounded-lg focus:outline-none focus:border-[#0C7D9B]"
-            >
-              <option value="">Tanpa channel</option>
-              {channels.map((ch) => (
-                <option key={ch.id} value={ch.id}>
-                  [{ch.platform === 'youtube' ? 'YT' : 'IG'}] {ch.channelName}
                 </option>
               ))}
             </select>
@@ -789,25 +760,6 @@ export function ContentStudioView() {
             )}
           </div>
         </div>
-
-        {selectedChannel && (
-          <div className="pt-2.5 border-t border-[#DCE3EC] flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="text-[#5A667A] min-w-0">
-              <span className="font-semibold text-[#09647D]">
-                Referensi {selectedChannel.platform === 'youtube' ? 'YouTube' : 'Instagram'}: {selectedChannel.channelName}
-              </span>{' '}
-              · Niche: <span className="text-[#1B2230]">{selectedChannel.niche}</span>
-              {selectedChannel.languageStyle ? ` · Gaya: ${selectedChannel.languageStyle.slice(0, 75)}` : ''}
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveNav('channels')}
-              className="text-xs font-semibold text-[#0C7D9B] hover:underline shrink-0"
-            >
-              Kelola Channel &amp; Carousel
-            </button>
-          </div>
-        )}
       </section>
 
       {/* Studio 3-column Workspace */}

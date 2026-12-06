@@ -15,11 +15,8 @@ import {
   subscribeChatSessions,
   subscribeFolders,
   subscribeGenerations,
-  subscribeInstagramAnalytics,
   subscribeProducts,
   subscribeSavedContents,
-  subscribeSocialChannels,
-  subscribeYouTubeAnalytics,
 } from '../services/dataService';
 import { subscribeUserProfile } from '../services/userService';
 import { clearApiClientTokenCache } from '../lib/apiClient';
@@ -30,14 +27,11 @@ import {
   ChatSession,
   ContentFolder,
   ContentGeneration,
-  InstagramAnalyticsData,
   NavSection,
   Product,
   SavedContent,
-  SocialChannel,
   StudioToolId,
   UserProfile,
-  YouTubeAnalyticsData,
 } from '../types/marketscale';
 import { ToastContainer, ToastMessage } from '../components/Toast';
 
@@ -67,18 +61,12 @@ interface MarketScaleContextValue {
   selectedProductId: string;
   setSelectedProductId: (id: string) => void;
   selectedProduct: Product | null;
-  channels: SocialChannel[];
-  selectedChannelId: string;
-  setSelectedChannelId: (id: string) => void;
-  selectedChannel: SocialChannel | null;
   generations: ContentGeneration[];
   folders: ContentFolder[];
   savedContents: SavedContent[];
   calendarItems: CalendarItem[];
   aiUsage: AIUsageRecord[];
   chatSessions: ChatSession[];
-  youtubeAnalytics: YouTubeAnalyticsData | null;
-  instagramAnalytics: InstagramAnalyticsData | null;
   activeNav: NavSection;
   setActiveNav: (nav: NavSection) => void;
   studioTool: StudioToolId;
@@ -114,16 +102,12 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
   const [selectedBusinessId, setSelectedBusinessId] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProductId, setSelectedProductId] = useState('');
-  const [channels, setChannels] = useState<SocialChannel[]>([]);
-  const [selectedChannelId, setSelectedChannelId] = useState('');
   const [generations, setGenerations] = useState<ContentGeneration[]>([]);
   const [folders, setFolders] = useState<ContentFolder[]>([]);
   const [savedContents, setSavedContents] = useState<SavedContent[]>([]);
   const [calendarItems, setCalendarItems] = useState<CalendarItem[]>([]);
   const [aiUsage, setAIUsage] = useState<AIUsageRecord[]>([]);
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
-  const [youtubeAnalytics, setYouTubeAnalytics] = useState<YouTubeAnalyticsData | null>(null);
-  const [instagramAnalytics, setInstagramAnalytics] = useState<InstagramAnalyticsData | null>(null);
 
   const [activeNav, setActiveNavState] = useState<NavSection>('dashboard');
   const [studioTool, setStudioTool] = useState<StudioToolId>('caption');
@@ -149,16 +133,12 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
     setSelectedBusinessId('');
     setProducts([]);
     setSelectedProductId('');
-    setChannels([]);
-    setSelectedChannelId('');
     setGenerations([]);
     setFolders([]);
     setSavedContents([]);
     setCalendarItems([]);
     setAIUsage([]);
     setChatSessions([]);
-    setYouTubeAnalytics(null);
-    setInstagramAnalytics(null);
   }, []);
 
   const setActiveNav = useCallback((nav: NavSection) => {
@@ -264,19 +244,6 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
       subscribeCalendarItems(user.uid, setCalendarItems, handleErr),
       subscribeAIUsage(user.uid, setAIUsage, handleErr),
       subscribeChatSessions(user.uid, setChatSessions, handleErr),
-      subscribeSocialChannels(
-        user.uid,
-        (items) => {
-          setChannels(items);
-          setSelectedChannelId((prev) => {
-            if (prev && items.some((c) => c.id === prev)) return prev;
-            return items[0]?.id || '';
-          });
-        },
-        handleErr
-      ),
-      subscribeYouTubeAnalytics(user.uid, setYouTubeAnalytics, handleErr),
-      subscribeInstagramAnalytics(user.uid, setInstagramAnalytics, handleErr),
     ];
 
     return () => {
@@ -389,11 +356,6 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
     [products, selectedProductId]
   );
 
-  const selectedChannel = useMemo(
-    () => channels.find((c) => c.id === selectedChannelId) || null,
-    [channels, selectedChannelId]
-  );
-
   const value: MarketScaleContextValue = {
     user,
     isDemoMode,
@@ -407,18 +369,12 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
     selectedProductId,
     setSelectedProductId,
     selectedProduct,
-    channels,
-    selectedChannelId,
-    setSelectedChannelId,
-    selectedChannel,
     generations,
     folders,
     savedContents,
     calendarItems,
     aiUsage,
     chatSessions,
-    youtubeAnalytics,
-    instagramAnalytics,
     activeNav,
     setActiveNav,
     studioTool,

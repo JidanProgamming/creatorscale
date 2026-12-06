@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMarketScale } from '../context/MarketScaleContext';
-import { callAIEndpoint, toBusinessPayload, toChannelPayload, toProductPayload } from '../lib/apiClient';
+import { callAIEndpoint, toBusinessPayload, toProductPayload } from '../lib/apiClient';
 import {
   getActiveRuntimeAIConfig,
   getProviderDefinition,
@@ -52,10 +52,6 @@ export function AIAssistantView() {
     selectedProductId,
     setSelectedProductId,
     selectedProduct,
-    channels,
-    selectedChannelId,
-    setSelectedChannelId,
-    selectedChannel,
     chatSessions,
     setActiveNav,
     notify,
@@ -188,7 +184,6 @@ export function AIAssistantView() {
           history: historyPayload,
           business: toBusinessPayload(selectedBusiness),
           product: toProductPayload(selectedProduct),
-          channel: toChannelPayload(selectedChannel),
           imageDataUrl: imageToSend || undefined,
           model: liveAiConfig.model,
         },
@@ -370,19 +365,6 @@ export function AIAssistantView() {
               {products.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={selectedChannelId}
-              onChange={(e) => setSelectedChannelId(e.target.value)}
-              aria-label="Konteks channel"
-              className="px-2.5 py-1.5 text-xs bg-white border border-[#DCE3EC] rounded-lg max-w-[160px]"
-            >
-              <option value="">Tanpa Channel</option>
-              {channels.map((ch) => (
-                <option key={ch.id} value={ch.id}>
-                  [{ch.platform === 'youtube' ? 'YT' : 'IG'}] {ch.channelName}
                 </option>
               ))}
             </select>

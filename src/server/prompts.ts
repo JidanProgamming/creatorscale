@@ -24,23 +24,6 @@ export interface ProductContextInput {
   additionalInfo?: string;
 }
 
-export interface ChannelContextInput {
-  platform?: string;
-  channelName?: string;
-  handle?: string;
-  url?: string;
-  niche?: string;
-  subNiche?: string;
-  videoTopics?: string[];
-  languageStyle?: string;
-  carouselAnalysis?: string;
-  visualStyle?: string;
-  targetAudience?: string;
-  contentPillars?: string[];
-  hookPatterns?: string[];
-  ctaPatterns?: string[];
-}
-
 export function formatCurrencyIDR(val?: number): string {
   if (typeof val !== 'number' || Number.isNaN(val) || val <= 0) return '-';
   return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(val);
@@ -49,8 +32,7 @@ export function formatCurrencyIDR(val?: number): string {
 export function buildContextBlock(
   business?: BusinessContextInput | null,
   product?: ProductContextInput | null,
-  hasImage?: boolean,
-  channel?: ChannelContextInput | null
+  hasImage?: boolean
 ): string {
   const lines: string[] = [];
 
@@ -85,23 +67,6 @@ export function buildContextBlock(
     if (product.benefits) lines.push(`Manfaat Produk: ${product.benefits}`);
     if (product.usp) lines.push(`Keunggulan/USP Produk: ${product.usp}`);
     if (product.additionalInfo) lines.push(`Informasi Tambahan: ${product.additionalInfo}`);
-  }
-
-  if (channel && (channel.channelName || channel.niche)) {
-    lines.push('');
-    lines.push('=== REFERENSI ANALISIS CHANNEL YOUTUBE / INSTAGRAM ===');
-    if (channel.platform) lines.push(`Platform Referensi: ${channel.platform.toUpperCase()}`);
-    if (channel.channelName) lines.push(`Nama Channel/Akun: ${channel.channelName}${channel.handle ? ` (${channel.handle})` : ''}`);
-    if (channel.niche) lines.push(`Niche: ${channel.niche}${channel.subNiche ? ` — ${channel.subNiche}` : ''}`);
-    if (channel.targetAudience) lines.push(`Audiens Channel: ${channel.targetAudience}`);
-    if (channel.videoTopics?.length) lines.push(`Topik Video/Konten Dominan: ${channel.videoTopics.join('; ')}`);
-    if (channel.languageStyle) lines.push(`Gaya Bahasa Channel: ${channel.languageStyle}`);
-    if (channel.carouselAnalysis) lines.push(`Pola Konten Gambar Carousel & Visual: ${channel.carouselAnalysis}`);
-    if (channel.visualStyle) lines.push(`Arahan Visual Channel: ${channel.visualStyle}`);
-    if (channel.contentPillars?.length) lines.push(`Pilar Konten: ${channel.contentPillars.join(', ')}`);
-    if (channel.hookPatterns?.length) lines.push(`Pola Hook Efektif: ${channel.hookPatterns.join(' | ')}`);
-    if (channel.ctaPatterns?.length) lines.push(`Pola CTA Efektif: ${channel.ctaPatterns.join(' | ')}`);
-    lines.push('INSTRUKSI KONTEKS CHANNEL: Adaptasikan ide, gaya bahasa, struktur hook, skrip video, CTA, serta arahan visual/poster agar selaras dengan karakteristik channel referensi di atas tanpa menjiplak mentah-mentah dan tetap akurat terhadap produk pengguna.');
   }
 
   if (hasImage) {

@@ -7,12 +7,9 @@ import {
   ChatSession,
   ContentFolder,
   ContentGeneration,
-  InstagramAnalyticsData,
   Product,
   SavedContent,
-  SocialChannel,
   UserProfile,
-  YouTubeAnalyticsData,
 } from '../types/marketscale';
 import {
   assertOwnership,
@@ -131,7 +128,6 @@ export async function seedDemoWorkspaceToIndexedDB(forceReset = false): Promise<
     'calendar_item',
     'chat_session',
     'chat_message',
-    'social_channel',
   ];
 
   if (forceReset) {
@@ -257,17 +253,6 @@ export async function seedDemoWorkspaceToIndexedDB(forceReset = false): Promise<
         updatedAt: String(msg.createdAt || nowIso),
       });
     }
-  }
-
-  for (const ch of seed.socialChannels) {
-    records.push({
-      id: ch.id,
-      userId: DEMO_UID,
-      dataType: 'social_channel',
-      data: ch,
-      createdAt: String(ch.createdAt || nowIso),
-      updatedAt: String(ch.updatedAt || nowIso),
-    });
   }
 
   await putUserDataBatch(records);
@@ -977,252 +962,5 @@ export async function addChatMessage(
   });
 
   return id;
-}
-
-// =========================================================================
-// SOCIAL CHANNELS (YOUTUBE & INSTAGRAM ANALYZER)
-// =========================================================================
-
-export function subscribeSocialChannels(
-  uid: string,
-  onData: (items: SocialChannel[]) => void,
-  onError?: (err: Error) => void
-): () => void {
-  return subscribeUserTypedCollection<SocialChannel>(
-    uid,
-    'social_channel',
-    (a, b) => toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt),
-    onData,
-    onError
-  );
-}
-
-export async function createSocialChannel(
-  uid: string,
-  input: Omit<SocialChannel, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
-): Promise<string> {
-  if (!uid) throw new Error('Autentikasi diperlukan untuk menyimpan channel.');
-  const nowIso = new Date().toISOString();
-  const id = createRecordId('ch');
-  const channel: SocialChannel = {
-    id,
-    userId: uid,
-    businessId: clamp(input.businessId, 120),
-    platform: input.platform === 'instagram' ? 'instagram' : 'youtube',
-    url: clamp(input.url, 500),
-    channelName: clamp(input.channelName, 140) || 'Channel Baru',
-    handle: clamp(input.handle, 120),
-    niche: clamp(input.niche, 200),
-    subNiche: clamp(input.subNiche, 200),
-    summary: clamp(input.summary, 1800),
-    videoTopics: clampList(input.videoTopics, 12, 200),
-    languageStyle: clamp(input.languageStyle, 1000),
-    carouselAnalysis: clamp(input.carouselAnalysis, 1500),
-    visualStyle: clamp(input.visualStyle, 1000),
-    targetAudience: clamp(input.targetAudience, 800),
-    contentPillars: clampList(input.contentPillars, 10, 100),
-    hookPatterns: clampList(input.hookPatterns, 10, 260),
-    ctaPatterns: clampList(input.ctaPatterns, 8, 220),
-    recentTopicsObserved: clampList(input.recentTopicsObserved, 12, 220),
-    sourceMethod: input.sourceMethod || 'url-metadata',
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-
-  await putUserData({
-    id,
-    userId: uid,
-    dataType: 'social_channel',
-    data: channel,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  });
-  return id;
-}
-
-export async function updateSocialChannel(
-  uid: string,
-  id: string,
-  input: Partial<Omit<SocialChannel, 'id' | 'userId' | 'createdAt'>>
-): Promise<void> {
-  const existing = await getUserDataById<SocialChannel>(id);
-  assertOwnership(existing, uid);
-
-  const nowIso = new Date().toISOString();
-  const cur = existing!.data;
-  const updated: SocialChannel = {
-    ...cur,
-    updatedAt: nowIso,
-  };
-
-  if (input.businessId !== undefined) updated.businessId = clamp(input.businessId, 120);
-  if (input.platform !== undefined) updated.platform = input.platform === 'instagram' ? 'instagram' : 'youtube';
-  if (input.url !== undefined) updated.url = clamp(input.url, 500);
-  if (input.channelName !== undefined) updated.channelName = clamp(input.channelName, 140);
-  if (input.handle !== undefined) updated.handle = clamp(input.handle, 120);
-  if (input.niche !== undefined) updated.niche = clamp(input.niche, 200);
-  if (input.subNiche !== undefined) updated.subNiche = clamp(input.subNiche, 200);
-  if (input.summary !== undefined) updated.summary = clamp(input.summary, 1800);
-  if (input.videoTopics !== undefined) updated.videoTopics = clampList(input.videoTopics, 12, 200);
-  if (input.languageStyle !== undefined) updated.languageStyle = clamp(input.languageStyle, 1000);
-  if (input.carouselAnalysis !== undefined) updated.carouselAnalysis = clamp(input.carouselAnalysis, 1500);
-  if (input.visualStyle !== undefined) updated.visualStyle = clamp(input.visualStyle, 1000);
-  if (input.targetAudience !== undefined) updated.targetAudience = clamp(input.targetAudience, 800);
-  if (input.contentPillars !== undefined) updated.contentPillars = clampList(input.contentPillars, 10, 100);
-  if (input.hookPatterns !== undefined) updated.hookPatterns = clampList(input.hookPatterns, 10, 260);
-  if (input.ctaPatterns !== undefined) updated.ctaPatterns = clampList(input.ctaPatterns, 8, 220);
-  if (input.recentTopicsObserved !== undefined) {
-    updated.recentTopicsObserved = clampList(input.recentTopicsObserved, 12, 220);
-  }
-  if (input.sourceMethod !== undefined) updated.sourceMethod = input.sourceMethod;
-
-  await putUserData({
-    ...existing!,
-    data: updated,
-    updatedAt: nowIso,
-  });
-}
-
-export async function deleteSocialChannel(uid: string, id: string): Promise<void> {
-  await deleteUserDataById(id, uid);
-}
-
-// =========================================================================
-// YOUTUBE & INSTAGRAM ANALYTICS CACHE + HISTORICAL SNAPSHOTS (NO CREDENTIALS)
-// =========================================================================
-
-export function subscribeYouTubeAnalytics(
-  uid: string,
-  onData: (data: YouTubeAnalyticsData | null) => void,
-  onError?: (err: Error) => void
-): () => void {
-  return subscribeUserTypedCollection<YouTubeAnalyticsData>(
-    uid,
-    'youtube_analytics',
-    (a, b) => toMillis(b.syncedAt) - toMillis(a.syncedAt),
-    (items) => onData(items[0] || null),
-    onError
-  );
-}
-
-export async function saveYouTubeAnalytics(
-  uid: string,
-  incoming: YouTubeAnalyticsData
-): Promise<YouTubeAnalyticsData> {
-  if (!uid) throw new Error('Autentikasi diperlukan untuk menyimpan analitik YouTube.');
-  const docId = `yt_analytics_${uid}`;
-  const existing = await getUserDataById<YouTubeAnalyticsData>(docId);
-  const nowIso = new Date().toISOString();
-
-  const existingSnapshots =
-    existing && existing.userId === uid && existing.data.channel.channelId === incoming.channel.channelId
-      ? existing.data.snapshots || []
-      : [];
-
-  // Keep up to 60 chronological historical snapshots per channel without duplicating identical minute entries
-  const mergedSnapshots = [...existingSnapshots];
-  for (const snap of incoming.snapshots || []) {
-    const duplicateIdx = mergedSnapshots.findIndex(
-      (s) => s.dateLabel === snap.dateLabel && s.timestamp.slice(0, 16) === snap.timestamp.slice(0, 16)
-    );
-    if (duplicateIdx >= 0) {
-      mergedSnapshots[duplicateIdx] = snap;
-    } else {
-      mergedSnapshots.push(snap);
-    }
-  }
-  mergedSnapshots.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-
-  const cleanData: YouTubeAnalyticsData = {
-    ...incoming,
-    snapshots: mergedSnapshots.slice(-60),
-  };
-
-  await putUserData({
-    id: docId,
-    userId: uid,
-    dataType: 'youtube_analytics',
-    data: cleanData,
-    createdAt: existing?.createdAt || nowIso,
-    updatedAt: nowIso,
-  });
-
-  return cleanData;
-}
-
-export async function clearYouTubeAnalytics(uid: string): Promise<void> {
-  if (!uid) return;
-  const docId = `yt_analytics_${uid}`;
-  const existing = await getUserDataById<YouTubeAnalyticsData>(docId);
-  if (existing && existing.userId === uid) {
-    await deleteUserDataById(docId, uid);
-  }
-}
-
-export function subscribeInstagramAnalytics(
-  uid: string,
-  onData: (data: InstagramAnalyticsData | null) => void,
-  onError?: (err: Error) => void
-): () => void {
-  return subscribeUserTypedCollection<InstagramAnalyticsData>(
-    uid,
-    'instagram_analytics',
-    (a, b) => toMillis(b.syncedAt) - toMillis(a.syncedAt),
-    (items) => onData(items[0] || null),
-    onError
-  );
-}
-
-export async function saveInstagramAnalytics(
-  uid: string,
-  incoming: InstagramAnalyticsData
-): Promise<InstagramAnalyticsData> {
-  if (!uid) throw new Error('Autentikasi diperlukan untuk menyimpan analitik Instagram.');
-  const docId = `ig_analytics_${uid}`;
-  const existing = await getUserDataById<InstagramAnalyticsData>(docId);
-  const nowIso = new Date().toISOString();
-
-  const existingSnapshots =
-    existing && existing.userId === uid && existing.data.profile.userId === incoming.profile.userId
-      ? existing.data.snapshots || []
-      : [];
-
-  const mergedSnapshots = [...existingSnapshots];
-  for (const snap of incoming.snapshots || []) {
-    const duplicateIdx = mergedSnapshots.findIndex(
-      (s) => s.dateLabel === snap.dateLabel && s.timestamp.slice(0, 16) === snap.timestamp.slice(0, 16)
-    );
-    if (duplicateIdx >= 0) {
-      mergedSnapshots[duplicateIdx] = snap;
-    } else {
-      mergedSnapshots.push(snap);
-    }
-  }
-  mergedSnapshots.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-
-  const cleanData: InstagramAnalyticsData = {
-    ...incoming,
-    snapshots: mergedSnapshots.slice(-60),
-  };
-
-  await putUserData({
-    id: docId,
-    userId: uid,
-    dataType: 'instagram_analytics',
-    data: cleanData,
-    createdAt: existing?.createdAt || nowIso,
-    updatedAt: nowIso,
-  });
-
-  return cleanData;
-}
-
-export async function clearInstagramAnalytics(uid: string): Promise<void> {
-  if (!uid) return;
-  const docId = `ig_analytics_${uid}`;
-  const existing = await getUserDataById<InstagramAnalyticsData>(docId);
-  if (existing && existing.userId === uid) {
-    await deleteUserDataById(docId, uid);
-  }
 }
 

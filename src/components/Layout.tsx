@@ -14,10 +14,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Percent,
-  PlugZap,
   Plus,
   Settings,
-  Share2,
   Type as TypeIcon,
   Video,
   Wand2,
@@ -40,8 +38,6 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'brand-products', label: 'Brand & Produk', icon: Briefcase },
-      { id: 'channels', label: 'Analisis Channel', icon: Share2 },
-      { id: 'integrations', label: 'Integrasi Platform', icon: PlugZap },
       { id: 'studio', label: 'AI Content Studio', icon: Wand2 },
     ],
   },
@@ -72,8 +68,6 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
 const NAV_LABELS: Record<NavSection, string> = {
   dashboard: 'Dashboard',
   'brand-products': 'Brand & Produk',
-  channels: 'Analisis Channel',
-  integrations: 'Integrasi Platform',
   studio: 'AI Content Studio',
   ideas: 'Ide Konten',
   caption: 'Caption Generator',

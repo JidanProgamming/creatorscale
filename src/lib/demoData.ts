@@ -8,7 +8,6 @@ import {
   ContentGeneration,
   Product,
   SavedContent,
-  SocialChannel,
   UserProfile,
 } from '../types/marketscale';
 
@@ -30,7 +29,6 @@ export interface DemoWorkspaceState {
   aiUsage: AIUsageRecord[];
   chatSessions: ChatSession[];
   chatMessages: Record<string, ChatMessage[]>;
-  socialChannels: SocialChannel[];
 }
 
 function daysAgoIso(days: number): string {
@@ -840,98 +838,6 @@ export function createInitialDemoState(): DemoWorkspaceState {
         },
       ],
     },
-    socialChannels: [
-      {
-        id: 'demo-ch-ig-kopisenja',
-        userId: DEMO_UID,
-        businessId: bizKopiId,
-        platform: 'instagram',
-        url: 'https://www.instagram.com/kopisenja.nusantara/',
-        channelName: 'Kopi Senja Nusantara Official',
-        handle: '@kopisenja.nusantara',
-        niche: 'Kuliner & Kopi Lokal Kekinian (F&B)',
-        subNiche: 'Kopi Botolan Praktis & Teman Kerja Produktif',
-        summary:
-          'Akun Instagram yang memadukan edukasi ringan seputar kopi arabika Gayo dan gula aren organik dengan konten gaya hidup pekerja muda serta penawaran bundling jam kerja sore.',
-        videoTopics: [
-          'Cara membedakan gula aren organik asli dengan sirup pemanis biasa',
-          'Tips menyimpan kopi botolan di kulkas agar rasa tetap fresh 3 hari',
-          'Momen persiapan kerja pagi ditemani es kopi dingin sebelum meeting',
-          'Promo hemat bundling kopi dan pastry untuk jam kritis pukul 14.00',
-        ],
-        languageStyle:
-          'Santai, hangat, akrab menggunakan sapaan "kamu", kalimat pendek mudah dibaca di layar ponsel, menghindari istilah teknis barista yang rumit, dan selalu menutup dengan ajakan pesan via WhatsApp.',
-        carouselAnalysis:
-          'Slide 1 memakai headline besar maksimal 7 kata berlatar foto kopi berembun dan kontras teks gelap/cyan. Slide 2–4 membagi 1 poin edukasi per slide dengan ruang kosong bersih agar nyaman di-swipe. Slide penutup menampilkan ringkasan manfaat serta kotak CTA jelas menuju link bio atau WhatsApp.',
-        visualStyle:
-          'Pencahayaan sore hangat (golden hour), permukaan meja batu terang atau kayu natural, palet warna bersih biru cyan (#0C7D9B) berpadu warna kopi karamel.',
-        targetAudience:
-          'Pekerja kantoran, freelancer WFH, dan mahasiswa usia 20–34 tahun yang butuh kopi enak tanpa repot mengantre.',
-        contentPillars: ['Edukasi Bahan Baku', 'Daily Office Routine', 'Behind the Scenes', 'Promo Bundling'],
-        hookPatterns: [
-          'Jam 2 siang mulai ngantuk di depan laptop, tapi malas keluar cari kopi?',
-          'Pernah minum kopi gula aren tapi rasanya cuma manis doang?',
-          'Stop beli satuan kalau bisa hemat Rp13.000 buat ngopi sore berdua!',
-        ],
-        ctaPatterns: [
-          'Chat WhatsApp 0812-8890-4411 sebelum batch sore habis!',
-          'Save tips ini dan stok botolmu untuk seminggu ke depan.',
-        ],
-        recentTopicsObserved: [
-          'Carousel 5 Slide: Cara Simpan Kopi Botolan Biar Tetap Fresh 3 Hari',
-          'Reels: Kenapa Gula Aren Asli Beda Rasanya dari Sirup Biasa',
-          'Feed Promo: Paket Bundling Kerja Sore Rp52.000',
-        ],
-        sourceMethod: 'url-and-carousel',
-        createdAt: daysAgoIso(6),
-        updatedAt: daysAgoIso(1),
-      },
-      {
-        id: 'demo-ch-yt-kopisenja',
-        userId: DEMO_UID,
-        businessId: bizKopiId,
-        platform: 'youtube',
-        url: 'https://www.youtube.com/@KopiSenjaNusantara',
-        channelName: 'Kopi Senja Nusantara TV',
-        handle: '@KopiSenjaNusantara',
-        niche: 'Edukasi Kopi Rumahan & Cerita UMKM F&B',
-        subNiche: 'Shorts Racikan Kopi & Vlog Dapur Produksi',
-        summary:
-          'Channel YouTube & Shorts yang menonjolkan proses penyeduhan kopi batch pagi, cerita petani arabika Gayo, dan trik menikmati kopi botolan ala kafe di rumah.',
-        videoTopics: [
-          'Behind The Scenes seduh espresso batch pagi jam 06.30',
-          'Resep 30 detik meracik es kopi susu creamy pakai stok botolan',
-          'Perbandingan rasa arabika Gayo vs robusta untuk peminum kopi pemula',
-          'Review jujur pelanggan kantor tentang Paket Bundling Kerja Sore',
-        ],
-        languageStyle:
-          'Storytelling runtut, informatif namun tetap ramah, banyak memakai pertanyaan retoris di 3 detik pertama, intonasi optimis tanpa nada menggurui.',
-        carouselAnalysis:
-          'Thumbnail video dan YouTube Shorts memakai close-up tuangan kopi dengan 3–4 kata teks besar kuning/putih di pojok atas serta ekspresi natural atau detail tekstur es batu.',
-        visualStyle:
-          'Angle kamera 45 derajat di meja bar, audio ASMR suara es batu dan mesin espresso, transisi cut cepat setiap 2–3 detik.',
-        targetAudience:
-          'Penikmat kopi kasual, pekerja hybrid, dan calon pelanggan baru yang ingin memastikan higienitas proses produksi.',
-        contentPillars: ['Behind The Scenes', 'Resep & Tutorial', 'Edukasi Kopi', 'Product Highlight'],
-        hookPatterns: [
-          'Ini yang terjadi di dapur kami setiap jam 6 pagi sebelum kopimu dikirim.',
-          'Modal 30 detik di meja kerja, kopi ala kafe langsung siap diminum.',
-          '3 alasan kenapa kopi gula aren botolan kami tetap creamy sampai hari ketiga.',
-        ],
-        ctaPatterns: [
-          'Cek link di deskripsi atau pesan langsung via WhatsApp kami.',
-          'Tulis di komentar, varian kopi apa yang paling sering kamu stok di rumah?',
-        ],
-        recentTopicsObserved: [
-          'Seduh Espresso Arabika Gayo Batch Pagi (YouTube Shorts)',
-          'Cara Bikin Es Kopi Oat Tanpa Mesin Espresso di Rumah',
-          'Unboxing Paket Bundling Kerja Sore Bersama Tim Kantor',
-        ],
-        sourceMethod: 'url-metadata',
-        createdAt: daysAgoIso(8),
-        updatedAt: daysAgoIso(2),
-      },
-    ],
   };
 }
 
