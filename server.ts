@@ -52,6 +52,61 @@ const PORT = Number(process.env.PORT || 3000);
 
 app.use(express.json({ limit: '12mb' }));
 
+// Origin-validated CORS for /api routes when frontend and backend are served on separate origins (never wildcard *)
+function isAllowedCorsOrigin(origin: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    (host === 'localhost' || host === '127.0.0.1')
+  ) {
+    return true;
+  }
+  const allowedList: string[] = [];
+  const appUrl = (process.env.APP_URL || '').trim();
+  if (appUrl && appUrl !== 'MY_APP_URL') {
+    try {
+      allowedList.push(new URL(appUrl).origin);
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  const extra = (process.env.CORS_ALLOWED_ORIGINS || '').split(',');
+  for (const item of extra) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    try {
+      allowedList.push(new URL(trimmed).origin);
+    } catch {
+      // ignore invalid origin
+    }
+  }
+  return allowedList.includes(parsed.origin);
+}
+
+app.use('/api', (req: Request, res: Response, next: () => void) => {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && isAllowedCorsOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, x-composio-api-key, x-composio-user-id'
+    );
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
+  next();
+});
+
 // Simple per-user / per-IP in-memory rate limiting
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 function getClientIp(req: Request): string {

@@ -33,9 +33,11 @@ import {
   fetchComposioStatus,
   initiateComposioConnect,
   loadStoredComposioApiKey,
+  loadStoredComposioBackendUrl,
   loadStoredComposioUserId,
   removeComposioConnection,
   saveStoredComposioApiKey,
+  saveStoredComposioBackendUrl,
   saveStoredComposioUserId,
   syncComposioChannelAnalysis,
   toBusinessPayload,
@@ -163,6 +165,7 @@ export function ChannelAnalyzerView() {
   // Composio Integration State
   const [composioKeyInput, setComposioKeyInput] = useState('');
   const [composioUserIdInput, setComposioUserIdInput] = useState('');
+  const [composioBackendUrlInput, setComposioBackendUrlInput] = useState('');
   const [showComposioKey, setShowComposioKey] = useState(false);
   const [composioStatus, setComposioStatus] = useState<ComposioStatusInfo | null>(null);
   const [connections, setConnections] = useState<ComposioConnectionItem[]>([]);
@@ -207,20 +210,31 @@ export function ChannelAnalyzerView() {
     if (user?.uid) {
       setComposioKeyInput(loadStoredComposioApiKey(user.uid));
       setComposioUserIdInput(loadStoredComposioUserId(user.uid));
+      setComposioBackendUrlInput(loadStoredComposioBackendUrl(user.uid));
     }
   }, [user?.uid]);
 
   const refreshComposioData = useCallback(
-    async (keyOverride?: string, userIdOverride?: string) => {
+    async (keyOverride?: string, userIdOverride?: string, backendUrlOverride?: string) => {
       if (!user) return;
       const effectiveKey = keyOverride !== undefined ? keyOverride : composioKeyInput;
       const effectiveCompUserId = userIdOverride !== undefined ? userIdOverride : composioUserIdInput;
+      const effectiveBackendUrl =
+        backendUrlOverride !== undefined ? backendUrlOverride : composioBackendUrlInput;
       setLoadingComposio(true);
       try {
-        const status = await fetchComposioStatus(effectiveKey, effectiveCompUserId);
+        const status = await fetchComposioStatus(
+          effectiveKey,
+          effectiveCompUserId,
+          effectiveBackendUrl
+        );
         setComposioStatus(status);
-        if (status.configured) {
-          const list = await fetchComposioConnections(effectiveKey, effectiveCompUserId);
+        if (status.configured && status.reachable) {
+          const list = await fetchComposioConnections(
+            effectiveKey,
+            effectiveCompUserId,
+            effectiveBackendUrl
+          );
           setConnections(list);
         } else {
           setConnections([]);
@@ -231,14 +245,15 @@ export function ChannelAnalyzerView() {
         setLoadingComposio(false);
       }
     },
-    [user, composioKeyInput, composioUserIdInput, notify]
+    [user, composioKeyInput, composioUserIdInput, composioBackendUrlInput, notify]
   );
 
   useEffect(() => {
     if (activeTab === 'composio' && user?.uid) {
       const savedKey = loadStoredComposioApiKey(user.uid);
       const savedCompUid = loadStoredComposioUserId(user.uid);
-      void refreshComposioData(savedKey, savedCompUid);
+      const savedBackendUrl = loadStoredComposioBackendUrl(user.uid);
+      void refreshComposioData(savedKey, savedCompUid, savedBackendUrl);
     }
     // Only run when opening the Composio tab or changing user account
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -427,22 +442,32 @@ export function ChannelAnalyzerView() {
       );
       return;
     }
+    let normalizedBackendUrl = '';
+    try {
+      normalizedBackendUrl = saveStoredComposioBackendUrl(user.uid, composioBackendUrlInput);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Format URL Server Backend tidak valid.', 'error');
+      return;
+    }
     saveStoredComposioApiKey(user.uid, cleanKey);
     saveStoredComposioUserId(user.uid, cleanUserId);
     setComposioKeyInput(cleanKey);
     setComposioUserIdInput(cleanUserId);
+    setComposioBackendUrlInput(normalizedBackendUrl);
     notify('Kredensial Composio disimpan di browser ini.', 'success');
-    await refreshComposioData(cleanKey, cleanUserId);
+    await refreshComposioData(cleanKey, cleanUserId, normalizedBackendUrl);
   };
 
   const handleClearComposioKey = async () => {
     if (!user) return;
     saveStoredComposioApiKey(user.uid, '');
     saveStoredComposioUserId(user.uid, '');
+    saveStoredComposioBackendUrl(user.uid, '');
     setComposioKeyInput('');
     setComposioUserIdInput('');
+    setComposioBackendUrlInput('');
     notify('Kredensial Composio lokal dihapus.', 'info');
-    await refreshComposioData('', '');
+    await refreshComposioData('', '', '');
   };
 
   const handleConnectToolkit = async (slug: ComposioToolkitSlug) => {
@@ -454,6 +479,13 @@ export function ChannelAnalyzerView() {
         'Format COMPOSIO_USER_ID tidak valid. Gunakan huruf, angka, titik, garis bawah, strip, @, atau titik dua.',
         'error'
       );
+      return;
+    }
+    let normalizedBackendUrl = '';
+    try {
+      normalizedBackendUrl = saveStoredComposioBackendUrl(user.uid, composioBackendUrlInput);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Format URL Server Backend tidak valid.', 'error');
       return;
     }
     saveStoredComposioApiKey(user.uid, cleanKey);
@@ -468,6 +500,7 @@ export function ChannelAnalyzerView() {
         callbackUrl,
         customApiKey: cleanKey,
         customUserId: cleanUserId,
+        customBackendUrl: normalizedBackendUrl,
       });
       setPendingAuthLink({
         toolkitSlug: link.toolkitSlug,
@@ -485,7 +518,12 @@ export function ChannelAnalyzerView() {
   const handleDisconnect = async (connId: string) => {
     setDisconnectingConnId(connId);
     try {
-      await removeComposioConnection(connId, composioKeyInput, composioUserIdInput);
+      await removeComposioConnection(
+        connId,
+        composioKeyInput,
+        composioUserIdInput,
+        composioBackendUrlInput
+      );
       setConnections((prev) => prev.filter((c) => c.id !== connId));
       notify('Koneksi akun Composio diputuskan.', 'info');
     } catch (err) {
@@ -514,6 +552,7 @@ export function ChannelAnalyzerView() {
         aiConfig: activeAiConfig,
         customApiKey: composioKeyInput,
         customUserId: composioUserIdInput,
+        customBackendUrl: composioBackendUrlInput,
       });
 
       const a = res.result;
@@ -1187,6 +1226,8 @@ export function ChannelAnalyzerView() {
                   <p className="font-semibold">
                     {composioStatus.reachable
                       ? 'Composio Terhubung'
+                      : composioStatus.corsBlocked
+                      ? 'Memerlukan Server Backend /api'
                       : composioStatus.configured
                       ? 'API Key Terpasang (Perlu Verifikasi)'
                       : 'COMPOSIO_API_KEY Belum Dikonfigurasi'}
@@ -1261,7 +1302,7 @@ export function ChannelAnalyzerView() {
                 >
                   Simpan &amp; Uji
                 </button>
-                {(composioKeyInput || composioUserIdInput) && (
+                {(composioKeyInput || composioUserIdInput || composioBackendUrlInput) && (
                   <button
                     type="button"
                     onClick={handleClearComposioKey}
@@ -1272,6 +1313,31 @@ export function ChannelAnalyzerView() {
                 )}
               </div>
             </div>
+
+            {(composioStatus?.backendUnavailable ||
+              composioStatus?.corsBlocked ||
+              Boolean(composioBackendUrlInput.trim())) && (
+              <div className="pt-3 border-t border-[#DCE3EC] grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                <div className="md:col-span-6 space-y-0.5">
+                  <label className="block text-xs font-semibold text-[#1B2230]">
+                    URL Server Backend <span className="font-mono text-[#09647D]">/api</span> (Opsional untuk hosting statis)
+                  </label>
+                  <p className="text-[11px] text-[#5A667A]">
+                    Diperlukan hanya jika domain website saat ini tidak menjalankan backend <span className="font-mono">node server.ts</span>. Kosongkan jika sudah dideploy sebagai full-stack Node.
+                  </p>
+                </div>
+                <div className="md:col-span-6">
+                  <input
+                    type="url"
+                    autoComplete="off"
+                    value={composioBackendUrlInput}
+                    onChange={(e) => setComposioBackendUrlInput(e.target.value)}
+                    placeholder="https://url-backend-node-anda.run.app atau http://localhost:3000"
+                    className="w-full px-3 py-2 text-xs font-mono border border-[#DCE3EC] rounded-lg focus:outline-none focus:border-[#0C7D9B]"
+                  />
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Pending OAuth Link Card (Safe In-Iframe Link without window.open) */}

@@ -342,6 +342,8 @@ export interface ComposioStatusInfo {
   reachable: boolean;
   message: string;
   effectiveUserId?: string;
+  backendUnavailable?: boolean;
+  corsBlocked?: boolean;
 }
 
 export interface ComposioConnectionItem {

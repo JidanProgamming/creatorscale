@@ -41,13 +41,50 @@ class LocalApiSessionError extends Error {
   }
 }
 
+class ComposioCorsError extends Error {
+  corsBlocked = true;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'ComposioCorsError';
+  }
+}
+
 // Short-lived API tokens held strictly in JS memory (never localStorage)
-let cachedDemoToken: { token: string; expiresAtMs: number } | null = null;
-let cachedLocalToken: { uid: string; token: string; expiresAtMs: number } | null = null;
+let cachedDemoToken: { baseUrl: string; token: string; expiresAtMs: number } | null = null;
+let cachedLocalToken: { baseUrl: string; uid: string; token: string; expiresAtMs: number } | null = null;
 
 export function clearApiClientTokenCache(): void {
   cachedDemoToken = null;
   cachedLocalToken = null;
+}
+
+function isLocalhostBrowser(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1';
+}
+
+export function validateBackendBaseUrl(raw?: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Format URL Server Backend tidak valid. Contoh: https://backend-anda.run.app');
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+    throw new Error(
+      'URL Server Backend harus menggunakan https:// (atau http://localhost / http://127.0.0.1 untuk pengembangan lokal).'
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URL Server Backend tidak boleh menyertakan kredensial.');
+  }
+  return parsed.origin;
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -84,17 +121,19 @@ function isRetryableGatewayStatus(status: number, hasJsonError: boolean): boolea
 
 async function fetchSessionToken(params: {
   endpoint: string;
+  baseUrl?: string;
   body?: Record<string, unknown>;
   fallbackError: string;
 }): Promise<{ token: string; expiresInSec: number }> {
   const retryDelaysMs = [350, 800];
   let lastError: LocalApiSessionError | null = null;
+  const targetUrl = params.baseUrl ? `${params.baseUrl}${params.endpoint}` : params.endpoint;
 
   for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
     try {
-      const res = await fetch(params.endpoint, {
+      const res = await fetch(targetUrl, {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: params.baseUrl ? 'omit' : 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -151,27 +190,35 @@ async function fetchSessionToken(params: {
   throw lastError || new LocalApiSessionError(params.fallbackError, { backendUnavailable: true });
 }
 
-async function fetchDemoToken(forceRefresh = false): Promise<string> {
+async function fetchDemoToken(forceRefresh = false, baseUrl = ''): Promise<string> {
   const now = Date.now();
-  if (!forceRefresh && cachedDemoToken && cachedDemoToken.expiresAtMs - 60_000 > now) {
+  if (
+    !forceRefresh &&
+    cachedDemoToken &&
+    cachedDemoToken.baseUrl === baseUrl &&
+    cachedDemoToken.expiresAtMs - 60_000 > now
+  ) {
     return cachedDemoToken.token;
   }
   const { token, expiresInSec } = await fetchSessionToken({
     endpoint: '/api/auth/demo-token',
+    baseUrl,
     fallbackError: 'Gagal memulai sesi AI akun demo',
   });
   cachedDemoToken = {
+    baseUrl,
     token,
     expiresAtMs: now + expiresInSec * 1000,
   };
   return token;
 }
 
-async function fetchLocalApiToken(uid: string, forceRefresh = false): Promise<string> {
+async function fetchLocalApiToken(uid: string, forceRefresh = false, baseUrl = ''): Promise<string> {
   const now = Date.now();
   if (
     !forceRefresh &&
     cachedLocalToken &&
+    cachedLocalToken.baseUrl === baseUrl &&
     cachedLocalToken.uid === uid &&
     cachedLocalToken.expiresAtMs - 60_000 > now
   ) {
@@ -179,10 +226,12 @@ async function fetchLocalApiToken(uid: string, forceRefresh = false): Promise<st
   }
   const { token, expiresInSec } = await fetchSessionToken({
     endpoint: '/api/auth/local-token',
+    baseUrl,
     body: { userId: uid },
     fallbackError: 'Gagal memulai sesi API lokal',
   });
   cachedLocalToken = {
+    baseUrl,
     uid,
     token,
     expiresAtMs: now + expiresInSec * 1000,
@@ -190,10 +239,11 @@ async function fetchLocalApiToken(uid: string, forceRefresh = false): Promise<st
   return token;
 }
 
-async function resolveAuthSession(): Promise<{
+async function resolveAuthSession(baseUrl = ''): Promise<{
   activeUid: string;
   usingDemo: boolean;
   authHeaderValue: string;
+  baseUrl: string;
 }> {
   const session = await getActiveSession();
   if (!session) {
@@ -202,12 +252,12 @@ async function resolveAuthSession(): Promise<{
 
   const activeUid = session.userId;
   if (activeUid === DEMO_UID) {
-    const demoToken = await fetchDemoToken();
-    return { activeUid, usingDemo: true, authHeaderValue: `Demo ${demoToken}` };
+    const demoToken = await fetchDemoToken(false, baseUrl);
+    return { activeUid, usingDemo: true, authHeaderValue: `Demo ${demoToken}`, baseUrl };
   }
 
-  const localToken = await fetchLocalApiToken(activeUid);
-  return { activeUid, usingDemo: false, authHeaderValue: `Bearer ${localToken}` };
+  const localToken = await fetchLocalApiToken(activeUid, false, baseUrl);
+  return { activeUid, usingDemo: false, authHeaderValue: `Bearer ${localToken}`, baseUrl };
 }
 
 async function postAuthorizedJson(
@@ -767,6 +817,7 @@ export async function callAIEndpoint<T>(params: {
 
 const COMPOSIO_KEY_STORAGE_PREFIX = 'creatorscale_composio_key_v1_';
 const COMPOSIO_USER_ID_STORAGE_PREFIX = 'creatorscale_composio_user_id_v1_';
+const COMPOSIO_BACKEND_URL_STORAGE_PREFIX = 'creatorscale_composio_backend_url_v1_';
 const COMPOSIO_DIRECT_BASE_URL = 'https://backend.composio.dev/api/v3.1';
 
 export function loadStoredComposioApiKey(uid?: string): string {
@@ -815,6 +866,33 @@ export function saveStoredComposioUserId(uid: string, composioUserId: string): v
   }
 }
 
+export function loadStoredComposioBackendUrl(uid?: string): string {
+  if (!uid || typeof window === 'undefined') return '';
+  try {
+    const stored = window.localStorage.getItem(`${COMPOSIO_BACKEND_URL_STORAGE_PREFIX}${uid}`) || '';
+    return stored ? validateBackendBaseUrl(stored) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveStoredComposioBackendUrl(uid: string, rawUrl: string): string {
+  const normalized = validateBackendBaseUrl(rawUrl);
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(`${COMPOSIO_BACKEND_URL_STORAGE_PREFIX}${uid}`, normalized);
+      } else {
+        window.localStorage.removeItem(`${COMPOSIO_BACKEND_URL_STORAGE_PREFIX}${uid}`);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  clearApiClientTokenCache();
+  return normalized;
+}
+
 function validateClientComposioUserId(raw?: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
@@ -833,6 +911,14 @@ async function resolveEffectiveComposioUserId(customUserId?: string): Promise<st
   return session?.userId || 'default';
 }
 
+async function resolveComposioBackendBaseUrl(overrideUrl?: string): Promise<string> {
+  if (overrideUrl !== undefined) {
+    return validateBackendBaseUrl(overrideUrl);
+  }
+  const session = await getActiveSession();
+  return loadStoredComposioBackendUrl(session?.userId);
+}
+
 async function composioAuthorizedFetch(
   endpoint: string,
   options: {
@@ -840,9 +926,12 @@ async function composioAuthorizedFetch(
     body?: Record<string, unknown>;
     customApiKey?: string;
     customUserId?: string;
+    customBackendUrl?: string;
   }
 ): Promise<{ res: Response; json: Record<string, unknown> | null }> {
-  const session = await resolveAuthSession();
+  const backendBaseUrl = await resolveComposioBackendBaseUrl(options.customBackendUrl);
+  const session = await resolveAuthSession(backendBaseUrl);
+  const targetUrl = backendBaseUrl ? `${backendBaseUrl}${endpoint}` : endpoint;
   const buildHeaders = (authHeader: string) => {
     const h: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -860,9 +949,9 @@ async function composioAuthorizedFetch(
 
   let res: Response;
   try {
-    res = await fetch(endpoint, {
+    res = await fetch(targetUrl, {
       method: options.method,
-      credentials: 'same-origin',
+      credentials: backendBaseUrl ? 'omit' : 'same-origin',
       headers: buildHeaders(session.authHeaderValue),
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
@@ -875,11 +964,11 @@ async function composioAuthorizedFetch(
 
   if (res.status === 401) {
     const refreshedHeader = session.usingDemo
-      ? `Demo ${await fetchDemoToken(true)}`
-      : `Bearer ${await fetchLocalApiToken(session.activeUid, true)}`;
-    res = await fetch(endpoint, {
+      ? `Demo ${await fetchDemoToken(true, backendBaseUrl)}`
+      : `Bearer ${await fetchLocalApiToken(session.activeUid, true, backendBaseUrl)}`;
+    res = await fetch(targetUrl, {
       method: options.method,
-      credentials: 'same-origin',
+      credentials: backendBaseUrl ? 'omit' : 'same-origin',
       headers: buildHeaders(refreshedHeader),
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
@@ -904,6 +993,10 @@ function extractComposioErrorText(data: Record<string, unknown>, fallback: strin
     if (typeof msg === 'string' && msg.trim()) return msg;
   }
   return fallback;
+}
+
+function getDirectComposioCorsBlockedMessage(): string {
+  return 'Server API lokal (/api) tidak aktif pada alamat hosting ini (HTTP 404), dan server Composio memblokir permintaan browser langsung (CORS preflight) pada domain HTTPS publik. Jalankan/deploy ulang dengan server backend Node (`npm start` / `node server.ts`), atau masukkan URL Server Backend `/api` Anda di bawah.';
 }
 
 async function directComposioFetch<T>(
@@ -931,8 +1024,11 @@ async function directComposioFetch<T>(
     return { status: res.status, ok: res.ok, data: parsed as T };
   } catch (err) {
     if (err instanceof TypeError) {
+      if (!isLocalhostBrowser()) {
+        throw new ComposioCorsError(getDirectComposioCorsBlockedMessage());
+      }
       throw new Error(
-        'Gagal menghubungi server Composio langsung dari browser. Periksa koneksi internet Anda.'
+        'Gagal terhubung ke server Composio dari localhost. Periksa koneksi internet Anda.'
       );
     }
     throw err;
@@ -971,14 +1067,19 @@ async function directGetComposioStatus(
 ): Promise<ComposioStatusInfo> {
   const effectiveUserId = await resolveEffectiveComposioUserId(customUserId);
   const apiKey = (customApiKey || '').trim();
+  const isPublicHttps = !isLocalhostBrowser();
+
   if (!apiKey) {
     return {
       configured: false,
       source: 'none',
       reachable: false,
       effectiveUserId,
-      message:
-        'Masukkan COMPOSIO_API_KEY dan COMPOSIO_USER_ID Anda di bawah untuk menghubungkan YouTube, Instagram, dan Google Sheets langsung dari browser.',
+      backendUnavailable: true,
+      corsBlocked: isPublicHttps,
+      message: isPublicHttps
+        ? 'Server API lokal (/api) tidak tersedia pada alamat ini (HTTP 404). Untuk menghubungkan Composio dari domain publik, deploy dengan backend Node (`node server.ts` / `npm start`) atau masukkan URL Server Backend `/api` Anda di bawah, lalu isi COMPOSIO_API_KEY dan COMPOSIO_USER_ID.'
+        : 'Masukkan COMPOSIO_API_KEY dan COMPOSIO_USER_ID Anda di bawah untuk menghubungkan YouTube, Instagram, dan Google Sheets.',
     };
   }
 
@@ -992,6 +1093,8 @@ async function directGetComposioStatus(
         source: 'custom-key',
         reachable: false,
         effectiveUserId,
+        backendUnavailable: true,
+        corsBlocked: false,
         message: 'COMPOSIO_API_KEY tidak valid atau ditolak. Periksa kembali Project API Key Anda.',
       };
     }
@@ -1001,6 +1104,8 @@ async function directGetComposioStatus(
         source: 'custom-key',
         reachable: false,
         effectiveUserId,
+        backendUnavailable: true,
+        corsBlocked: false,
         message: extractComposioErrorText(res.data, `Server Composio mengembalikan HTTP ${res.status}.`),
       };
     }
@@ -1009,14 +1114,19 @@ async function directGetComposioStatus(
       source: 'custom-key',
       reachable: true,
       effectiveUserId,
+      backendUnavailable: true,
+      corsBlocked: false,
       message: `Terhubung langsung ke Composio API v3.1 (User ID: ${effectiveUserId}).`,
     };
   } catch (err) {
+    const corsBlocked = err instanceof ComposioCorsError;
     return {
       configured: true,
       source: 'custom-key',
       reachable: false,
       effectiveUserId,
+      backendUnavailable: true,
+      corsBlocked,
       message: err instanceof Error ? err.message : 'Gagal memverifikasi koneksi Composio.',
     };
   }
@@ -1405,13 +1515,16 @@ Sampel Caption: ${captions.join('\n') || '-'}`;
 
 export async function fetchComposioStatus(
   customApiKey?: string,
-  customUserId?: string
+  customUserId?: string,
+  customBackendUrl?: string
 ): Promise<ComposioStatusInfo> {
+  const effectiveBackendUrl = await resolveComposioBackendBaseUrl(customBackendUrl);
   try {
     const { res, json } = await composioAuthorizedFetch('/api/composio/status', {
       method: 'GET',
       customApiKey,
       customUserId,
+      customBackendUrl: effectiveBackendUrl,
     });
     const payload = (json || {}) as Partial<ComposioStatusInfo> & { error?: string };
     if (!res.ok) {
@@ -1420,6 +1533,18 @@ export async function fetchComposioStatus(
     return payload as ComposioStatusInfo;
   } catch (err) {
     if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      if (effectiveBackendUrl) {
+        const effectiveUserId = await resolveEffectiveComposioUserId(customUserId);
+        return {
+          configured: Boolean((customApiKey || '').trim()),
+          source: (customApiKey || '').trim() ? 'custom-key' : 'none',
+          reachable: false,
+          effectiveUserId,
+          backendUnavailable: true,
+          corsBlocked: !isLocalhostBrowser(),
+          message: `Server Backend ${effectiveBackendUrl} tidak merespons atau memblokir origin ini. Pastikan server node server.ts aktif dan menambahkan origin website ini ke CORS_ALLOWED_ORIGINS.`,
+        };
+      }
       return await directGetComposioStatus(customApiKey, customUserId);
     }
     throw err;
@@ -1428,13 +1553,15 @@ export async function fetchComposioStatus(
 
 export async function fetchComposioConnections(
   customApiKey?: string,
-  customUserId?: string
+  customUserId?: string,
+  customBackendUrl?: string
 ): Promise<ComposioConnectionItem[]> {
   try {
     const { res, json } = await composioAuthorizedFetch('/api/composio/connections', {
       method: 'GET',
       customApiKey,
       customUserId,
+      customBackendUrl,
     });
     const payload = (json || {}) as {
       connections?: ComposioConnectionItem[];
@@ -1458,6 +1585,7 @@ export async function initiateComposioConnect(params: {
   callbackUrl?: string;
   customApiKey?: string;
   customUserId?: string;
+  customBackendUrl?: string;
 }): Promise<{ redirectUrl: string; linkId: string; authConfigId: string; toolkitSlug: string }> {
   try {
     const { res, json } = await composioAuthorizedFetch('/api/composio/connect', {
@@ -1470,6 +1598,7 @@ export async function initiateComposioConnect(params: {
       },
       customApiKey: params.customApiKey,
       customUserId: params.customUserId,
+      customBackendUrl: params.customBackendUrl,
     });
     const payload = (json || {}) as {
       redirectUrl?: string;
@@ -1498,7 +1627,8 @@ export async function initiateComposioConnect(params: {
 export async function removeComposioConnection(
   connectionId: string,
   customApiKey?: string,
-  customUserId?: string
+  customUserId?: string,
+  customBackendUrl?: string
 ): Promise<void> {
   try {
     const { res, json } = await composioAuthorizedFetch(
@@ -1507,6 +1637,7 @@ export async function removeComposioConnection(
         method: 'DELETE',
         customApiKey,
         customUserId,
+        customBackendUrl,
       }
     );
     const payload = (json || {}) as { error?: string };
@@ -1531,6 +1662,7 @@ export async function syncComposioChannelAnalysis(params: {
   aiConfig?: RuntimeAIConfigPayload;
   customApiKey?: string;
   customUserId?: string;
+  customBackendUrl?: string;
 }): Promise<AIResponseEnvelope<SocialChannelAnalysisOutput>> {
   const session = await getActiveSession();
   if (!session) {
@@ -1553,6 +1685,7 @@ export async function syncComposioChannelAnalysis(params: {
       },
       customApiKey: params.customApiKey,
       customUserId: params.customUserId,
+      customBackendUrl: params.customBackendUrl,
     });
     const payload = (json || {}) as unknown as AIResponseEnvelope<SocialChannelAnalysisOutput> & {
       error?: string;
