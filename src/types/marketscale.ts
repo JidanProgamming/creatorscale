@@ -8,6 +8,7 @@ export type NavSection =
   | 'dashboard'
   | 'brand-products'
   | 'channels'
+  | 'integrations'
   | 'studio'
   | 'ideas'
   | 'caption'
@@ -287,7 +288,11 @@ export interface DesignBriefOutput {
 
 export type SocialPlatform = 'youtube' | 'instagram';
 
-export type ChannelSourceMethod = 'url-metadata' | 'url-and-carousel' | 'composio-sync';
+export type ChannelSourceMethod =
+  | 'url-metadata'
+  | 'url-and-carousel'
+  | 'youtube-api-sync'
+  | 'instagram-api-sync';
 
 export interface SocialChannel {
   id: string;
@@ -334,25 +339,142 @@ export interface SocialChannelAnalysisOutput {
   sourceMethod: ChannelSourceMethod;
 }
 
-export type ComposioToolkitSlug = 'youtube' | 'instagram' | 'googlesheets' | 'notion';
+export type IntegrationConnectionStatus = 'connected' | 'disconnected' | 'error';
 
-export interface ComposioStatusInfo {
+export type IntegrationCredentialSource = 'user-saved' | 'server-env' | 'none';
+
+export interface YouTubeIntegrationStatus {
   configured: boolean;
-  source: 'server-env' | 'custom-key' | 'none';
-  reachable: boolean;
+  status: IntegrationConnectionStatus;
+  source: IntegrationCredentialSource;
+  channelId: string;
+  maskedKeyPreview: string;
   message: string;
-  effectiveUserId?: string;
-  backendUnavailable?: boolean;
-  corsBlocked?: boolean;
+  lastTestedAt?: string;
 }
 
-export interface ComposioConnectionItem {
-  id: string;
-  toolkitSlug: string;
-  status: string;
-  userId: string;
-  authConfigId: string;
-  createdAt: string;
-  accountLabel: string;
+export interface InstagramIntegrationStatus {
+  configured: boolean;
+  status: IntegrationConnectionStatus;
+  source: IntegrationCredentialSource;
+  igUserId: string;
+  maskedTokenPreview: string;
+  message: string;
+  lastTestedAt?: string;
 }
+
+export interface PlatformIntegrationStatusSummary {
+  youtube: YouTubeIntegrationStatus;
+  instagram: InstagramIntegrationStatus;
+}
+
+export interface YouTubeChannelStats {
+  channelId: string;
+  channelName: string;
+  handle: string;
+  description: string;
+  avatarUrl: string;
+  publishedAt: string;
+  subscriberCount: number | null;
+  hiddenSubscriberCount: boolean;
+  videoCount: number | null;
+  viewCount: number | null;
+}
+
+export interface YouTubeVideoItem {
+  videoId: string;
+  title: string;
+  description: string;
+  thumbnailUrl: string;
+  url: string;
+  publishedAt: string;
+  viewCount: number | null;
+  likeCount: number | null;
+  commentCount: number | null;
+  durationIso: string;
+  durationSeconds: number;
+  durationFormatted: string;
+  isShort: boolean;
+  shortClassificationNote: string;
+}
+
+export interface YouTubeAnalyticsSnapshot {
+  timestamp: string;
+  dateLabel: string;
+  subscriberCount: number | null;
+  viewCount: number | null;
+  videoCount: number | null;
+  averageViews: number | null;
+}
+
+export interface YouTubeAnalyticsData {
+  channel: YouTubeChannelStats;
+  videos: YouTubeVideoItem[];
+  shorts: YouTubeVideoItem[];
+  averageViews: number | null;
+  syncedAt: string;
+  snapshots: YouTubeAnalyticsSnapshot[];
+}
+
+export interface InstagramProfileStats {
+  userId: string;
+  username: string;
+  name: string;
+  profilePictureUrl: string;
+  biography: string;
+  followersCount: number | null;
+  followsCount: number | null;
+  mediaCount: number | null;
+}
+
+export interface InstagramMediaItem {
+  mediaId: string;
+  caption: string;
+  mediaUrl: string;
+  thumbnailUrl: string;
+  permalink: string;
+  mediaType: string;
+  timestamp: string;
+  likeCount: number | null;
+  commentsCount: number | null;
+  engagementCount: number | null;
+}
+
+export interface InstagramInsightsMetrics {
+  reach: number | null;
+  impressions: number | null;
+  engagement: number | null;
+  interactions: number | null;
+  profileViews: number | null;
+  accountsEngaged: number | null;
+  followerCount: number | null;
+  insightsAvailable: boolean;
+  unavailableNotes: string[];
+}
+
+export interface InstagramDailyTrendPoint {
+  date: string;
+  label: string;
+  reach: number | null;
+  followers: number | null;
+}
+
+export interface InstagramAnalyticsSnapshot {
+  timestamp: string;
+  dateLabel: string;
+  followersCount: number | null;
+  mediaCount: number | null;
+  reach: number | null;
+  engagement: number | null;
+}
+
+export interface InstagramAnalyticsData {
+  profile: InstagramProfileStats;
+  posts: InstagramMediaItem[];
+  insights: InstagramInsightsMetrics;
+  dailyTrend: InstagramDailyTrendPoint[];
+  syncedAt: string;
+  snapshots: InstagramAnalyticsSnapshot[];
+}
+
 

@@ -15,9 +15,11 @@ import {
   subscribeChatSessions,
   subscribeFolders,
   subscribeGenerations,
+  subscribeInstagramAnalytics,
   subscribeProducts,
   subscribeSavedContents,
   subscribeSocialChannels,
+  subscribeYouTubeAnalytics,
 } from '../services/dataService';
 import { subscribeUserProfile } from '../services/userService';
 import { clearApiClientTokenCache } from '../lib/apiClient';
@@ -28,12 +30,14 @@ import {
   ChatSession,
   ContentFolder,
   ContentGeneration,
+  InstagramAnalyticsData,
   NavSection,
   Product,
   SavedContent,
   SocialChannel,
   StudioToolId,
   UserProfile,
+  YouTubeAnalyticsData,
 } from '../types/marketscale';
 import { ToastContainer, ToastMessage } from '../components/Toast';
 
@@ -73,6 +77,8 @@ interface MarketScaleContextValue {
   calendarItems: CalendarItem[];
   aiUsage: AIUsageRecord[];
   chatSessions: ChatSession[];
+  youtubeAnalytics: YouTubeAnalyticsData | null;
+  instagramAnalytics: InstagramAnalyticsData | null;
   activeNav: NavSection;
   setActiveNav: (nav: NavSection) => void;
   studioTool: StudioToolId;
@@ -116,6 +122,8 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
   const [calendarItems, setCalendarItems] = useState<CalendarItem[]>([]);
   const [aiUsage, setAIUsage] = useState<AIUsageRecord[]>([]);
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [youtubeAnalytics, setYouTubeAnalytics] = useState<YouTubeAnalyticsData | null>(null);
+  const [instagramAnalytics, setInstagramAnalytics] = useState<InstagramAnalyticsData | null>(null);
 
   const [activeNav, setActiveNavState] = useState<NavSection>('dashboard');
   const [studioTool, setStudioTool] = useState<StudioToolId>('caption');
@@ -149,6 +157,8 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
     setCalendarItems([]);
     setAIUsage([]);
     setChatSessions([]);
+    setYouTubeAnalytics(null);
+    setInstagramAnalytics(null);
   }, []);
 
   const setActiveNav = useCallback((nav: NavSection) => {
@@ -265,6 +275,8 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
         },
         handleErr
       ),
+      subscribeYouTubeAnalytics(user.uid, setYouTubeAnalytics, handleErr),
+      subscribeInstagramAnalytics(user.uid, setInstagramAnalytics, handleErr),
     ];
 
     return () => {
@@ -405,6 +417,8 @@ export function MarketScaleProvider({ children }: { children: React.ReactNode })
     calendarItems,
     aiUsage,
     chatSessions,
+    youtubeAnalytics,
+    instagramAnalytics,
     activeNav,
     setActiveNav,
     studioTool,

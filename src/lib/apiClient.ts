@@ -10,12 +10,13 @@ import {
 } from './aiProviders';
 import {
   BusinessProfile,
-  ComposioConnectionItem,
-  ComposioStatusInfo,
-  ComposioToolkitSlug,
+  InstagramAnalyticsData,
+  InstagramIntegrationStatus,
+  PlatformIntegrationStatusSummary,
   Product,
   SocialChannel,
-  SocialChannelAnalysisOutput,
+  YouTubeAnalyticsData,
+  YouTubeIntegrationStatus,
 } from '../types/marketscale';
 
 export interface AIResponseEnvelope<T> {
@@ -41,15 +42,6 @@ class LocalApiSessionError extends Error {
   }
 }
 
-class ComposioCorsError extends Error {
-  corsBlocked = true;
-
-  constructor(message: string) {
-    super(message);
-    this.name = 'ComposioCorsError';
-  }
-}
-
 // Short-lived API tokens held strictly in JS memory (never localStorage)
 let cachedDemoToken: { baseUrl: string; token: string; expiresAtMs: number } | null = null;
 let cachedLocalToken: { baseUrl: string; uid: string; token: string; expiresAtMs: number } | null = null;
@@ -57,34 +49,6 @@ let cachedLocalToken: { baseUrl: string; uid: string; token: string; expiresAtMs
 export function clearApiClientTokenCache(): void {
   cachedDemoToken = null;
   cachedLocalToken = null;
-}
-
-function isLocalhostBrowser(): boolean {
-  if (typeof window === 'undefined') return false;
-  const host = window.location.hostname.toLowerCase();
-  return host === 'localhost' || host === '127.0.0.1';
-}
-
-export function validateBackendBaseUrl(raw?: string): string {
-  const trimmed = (raw || '').trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error('Format URL Server Backend tidak valid. Contoh: https://backend-anda.run.app');
-  }
-  const host = parsed.hostname.toLowerCase();
-  const isLocal = host === 'localhost' || host === '127.0.0.1';
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
-    throw new Error(
-      'URL Server Backend harus menggunakan https:// (atau http://localhost / http://127.0.0.1 untuk pengembangan lokal).'
-    );
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error('URL Server Backend tidak boleh menyertakan kredensial.');
-  }
-  return parsed.origin;
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -815,898 +779,254 @@ export async function callAIEndpoint<T>(params: {
   }
 }
 
-const COMPOSIO_KEY_STORAGE_PREFIX = 'creatorscale_composio_key_v1_';
-const COMPOSIO_USER_ID_STORAGE_PREFIX = 'creatorscale_composio_user_id_v1_';
-const COMPOSIO_BACKEND_URL_STORAGE_PREFIX = 'creatorscale_composio_backend_url_v1_';
-const COMPOSIO_DIRECT_BASE_URL = 'https://backend.composio.dev/api/v3.1';
+// ============================================================================
+// Official YouTube Data API v3 & Instagram Graph API (Server-Proxied Only)
+// ============================================================================
 
-export function loadStoredComposioApiKey(uid?: string): string {
-  if (!uid || typeof window === 'undefined') return '';
-  try {
-    return window.localStorage.getItem(`${COMPOSIO_KEY_STORAGE_PREFIX}${uid}`) || '';
-  } catch {
-    return '';
+export class IntegrationApiError extends Error {
+  status?: number;
+  integration?: YouTubeIntegrationStatus | InstagramIntegrationStatus;
+
+  constructor(
+    message: string,
+    opts?: { status?: number; integration?: YouTubeIntegrationStatus | InstagramIntegrationStatus }
+  ) {
+    super(message);
+    this.name = 'IntegrationApiError';
+    this.status = opts?.status;
+    this.integration = opts?.integration;
   }
 }
 
-export function saveStoredComposioApiKey(uid: string, apiKey: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const trimmed = apiKey.trim();
-    if (trimmed) {
-      window.localStorage.setItem(`${COMPOSIO_KEY_STORAGE_PREFIX}${uid}`, trimmed);
-    } else {
-      window.localStorage.removeItem(`${COMPOSIO_KEY_STORAGE_PREFIX}${uid}`);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function loadStoredComposioUserId(uid?: string): string {
-  if (!uid || typeof window === 'undefined') return '';
-  try {
-    return window.localStorage.getItem(`${COMPOSIO_USER_ID_STORAGE_PREFIX}${uid}`) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveStoredComposioUserId(uid: string, composioUserId: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const trimmed = composioUserId.trim();
-    if (trimmed) {
-      window.localStorage.setItem(`${COMPOSIO_USER_ID_STORAGE_PREFIX}${uid}`, trimmed);
-    } else {
-      window.localStorage.removeItem(`${COMPOSIO_USER_ID_STORAGE_PREFIX}${uid}`);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function loadStoredComposioBackendUrl(uid?: string): string {
-  if (!uid || typeof window === 'undefined') return '';
-  try {
-    const stored = window.localStorage.getItem(`${COMPOSIO_BACKEND_URL_STORAGE_PREFIX}${uid}`) || '';
-    return stored ? validateBackendBaseUrl(stored) : '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveStoredComposioBackendUrl(uid: string, rawUrl: string): string {
-  const normalized = validateBackendBaseUrl(rawUrl);
-  if (typeof window !== 'undefined') {
-    try {
-      if (normalized) {
-        window.localStorage.setItem(`${COMPOSIO_BACKEND_URL_STORAGE_PREFIX}${uid}`, normalized);
-      } else {
-        window.localStorage.removeItem(`${COMPOSIO_BACKEND_URL_STORAGE_PREFIX}${uid}`);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }
-  clearApiClientTokenCache();
-  return normalized;
-}
-
-function validateClientComposioUserId(raw?: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (!/^[a-zA-Z0-9._@:-]{1,128}$/.test(trimmed)) {
-    throw new Error(
-      'Format COMPOSIO_USER_ID tidak valid. Gunakan 1-128 karakter (huruf, angka, titik, garis bawah, strip, @, atau titik dua).'
-    );
-  }
-  return trimmed;
-}
-
-async function resolveEffectiveComposioUserId(customUserId?: string): Promise<string> {
-  const validatedCustom = validateClientComposioUserId(customUserId);
-  if (validatedCustom) return validatedCustom;
-  const session = await getActiveSession();
-  return session?.userId || 'default';
-}
-
-async function resolveComposioBackendBaseUrl(overrideUrl?: string): Promise<string> {
-  if (overrideUrl !== undefined) {
-    return validateBackendBaseUrl(overrideUrl);
-  }
-  const session = await getActiveSession();
-  return loadStoredComposioBackendUrl(session?.userId);
-}
-
-async function composioAuthorizedFetch(
+async function integrationAuthorizedFetch(
   endpoint: string,
   options: {
-    method: 'GET' | 'POST' | 'DELETE';
+    method: 'GET' | 'POST';
     body?: Record<string, unknown>;
-    customApiKey?: string;
-    customUserId?: string;
-    customBackendUrl?: string;
   }
 ): Promise<{ res: Response; json: Record<string, unknown> | null }> {
-  const backendBaseUrl = await resolveComposioBackendBaseUrl(options.customBackendUrl);
-  const session = await resolveAuthSession(backendBaseUrl);
-  const targetUrl = backendBaseUrl ? `${backendBaseUrl}${endpoint}` : endpoint;
-  const buildHeaders = (authHeader: string) => {
-    const h: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: authHeader,
-    };
-    if (options.customApiKey?.trim()) {
-      h['x-composio-api-key'] = options.customApiKey.trim();
-    }
-    if (options.customUserId?.trim()) {
-      h['x-composio-user-id'] = options.customUserId.trim();
-    }
-    return h;
-  };
+  const session = await resolveAuthSession('');
 
   let res: Response;
   try {
-    res = await fetch(targetUrl, {
+    res = await fetch(endpoint, {
       method: options.method,
-      credentials: backendBaseUrl ? 'omit' : 'same-origin',
-      headers: buildHeaders(session.authHeaderValue),
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: session.authHeaderValue,
+      },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
   } catch (err) {
-    throw new LocalApiSessionError(
-      err instanceof Error ? err.message : 'Server API lokal tidak dapat dihubungi.',
-      { backendUnavailable: true }
+    throw new IntegrationApiError(
+      err instanceof Error
+        ? `Gagal terhubung ke server backend (${err.message}). Periksa koneksi internet Anda.`
+        : 'Gagal terhubung ke server backend. Periksa koneksi internet Anda.',
+      { status: 0 }
     );
   }
 
   if (res.status === 401) {
     const refreshedHeader = session.usingDemo
-      ? `Demo ${await fetchDemoToken(true, backendBaseUrl)}`
-      : `Bearer ${await fetchLocalApiToken(session.activeUid, true, backendBaseUrl)}`;
-    res = await fetch(targetUrl, {
+      ? `Demo ${await fetchDemoToken(true)}`
+      : `Bearer ${await fetchLocalApiToken(session.activeUid, true)}`;
+    res = await fetch(endpoint, {
       method: options.method,
-      credentials: backendBaseUrl ? 'omit' : 'same-origin',
-      headers: buildHeaders(refreshedHeader),
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: refreshedHeader,
+      },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
   }
 
   const { json, looksLikeHtml } = await readResponsePayload(res);
-  if (res.status === 404 || res.status === 405 || res.status === 501 || looksLikeHtml) {
-    throw new LocalApiSessionError(
-      `Endpoint ${endpoint} tidak tersedia (HTTP ${res.status}).`,
-      { backendUnavailable: true, status: res.status }
+  if (res.status === 404 && looksLikeHtml) {
+    throw new IntegrationApiError(
+      'Server backend API (/api/integrations) tidak tersedia pada alamat ini.',
+      { status: 404 }
     );
   }
 
   return { res, json };
 }
 
-function extractComposioErrorText(data: Record<string, unknown>, fallback: string): string {
-  if (typeof data.message === 'string' && data.message.trim()) return data.message;
-  if (typeof data.error === 'string' && data.error.trim()) return data.error;
-  if (data.error && typeof data.error === 'object' && 'message' in data.error) {
-    const msg = (data.error as { message?: unknown }).message;
-    if (typeof msg === 'string' && msg.trim()) return msg;
-  }
-  return fallback;
+function extractIntegrationError(
+  json: Record<string, unknown> | null,
+  status: number,
+  fallback: string
+): IntegrationApiError {
+  const serverErr = typeof json?.error === 'string' && json.error.trim() ? json.error.trim() : '';
+  const integration =
+    json?.integration && typeof json.integration === 'object'
+      ? (json.integration as YouTubeIntegrationStatus | InstagramIntegrationStatus)
+      : undefined;
+  return new IntegrationApiError(serverErr || `${fallback} (HTTP ${status}).`, {
+    status,
+    integration,
+  });
 }
 
-function getDirectComposioCorsBlockedMessage(): string {
-  return 'Server API lokal (/api) tidak aktif pada alamat hosting ini (HTTP 404), dan server Composio memblokir permintaan browser langsung (CORS preflight) pada domain HTTPS publik. Jalankan/deploy ulang dengan server backend Node (`npm start` / `node server.ts`), atau masukkan URL Server Backend `/api` Anda di bawah.';
-}
-
-async function directComposioFetch<T>(
-  path: string,
-  apiKey: string,
-  init?: RequestInit
-): Promise<{ status: number; ok: boolean; data: T }> {
-  try {
-    const res = await fetch(`${COMPOSIO_DIRECT_BASE_URL}${path}`, {
-      ...init,
-      headers: {
-        'x-api-key': apiKey,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(init?.headers || {}),
-      },
-    });
-    const raw = await res.text();
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    } catch {
-      parsed = { raw };
-    }
-    return { status: res.status, ok: res.ok, data: parsed as T };
-  } catch (err) {
-    if (err instanceof TypeError) {
-      if (!isLocalhostBrowser()) {
-        throw new ComposioCorsError(getDirectComposioCorsBlockedMessage());
-      }
-      throw new Error(
-        'Gagal terhubung ke server Composio dari localhost. Periksa koneksi internet Anda.'
-      );
-    }
-    throw err;
-  }
-}
-
-function normalizeClientConnectedAccount(raw: Record<string, unknown>): ComposioConnectionItem {
-  const toolkitObj = raw.toolkit as { slug?: string; name?: string } | undefined;
-  const authConfigObj = raw.auth_config as { id?: string } | undefined;
-  const dataObj = raw.data as Record<string, unknown> | undefined;
-  const metaObj = raw.meta as Record<string, unknown> | undefined;
-
-  const accountLabel =
-    (typeof raw.member === 'object' && raw.member && 'email' in raw.member
-      ? String((raw.member as { email?: string }).email || '')
-      : '') ||
-    (typeof dataObj?.username === 'string' ? `@${dataObj.username}` : '') ||
-    (typeof dataObj?.channel_title === 'string' ? dataObj.channel_title : '') ||
-    (typeof metaObj?.label === 'string' ? metaObj.label : '') ||
-    String(raw.id || '');
-
-  return {
-    id: String(raw.id || ''),
-    toolkitSlug: String(toolkitObj?.slug || raw.toolkit_slug || raw.appName || '').toLowerCase(),
-    status: String(raw.status || 'UNKNOWN'),
-    userId: String(raw.user_id || raw.entity_id || ''),
-    authConfigId: String(authConfigObj?.id || raw.auth_config_id || ''),
-    createdAt: String(raw.created_at || ''),
-    accountLabel,
-  };
-}
-
-async function directGetComposioStatus(
-  customApiKey?: string,
-  customUserId?: string
-): Promise<ComposioStatusInfo> {
-  const effectiveUserId = await resolveEffectiveComposioUserId(customUserId);
-  const apiKey = (customApiKey || '').trim();
-  const isPublicHttps = !isLocalhostBrowser();
-
-  if (!apiKey) {
-    return {
-      configured: false,
-      source: 'none',
-      reachable: false,
-      effectiveUserId,
-      backendUnavailable: true,
-      corsBlocked: isPublicHttps,
-      message: isPublicHttps
-        ? 'Server API lokal (/api) tidak tersedia pada alamat ini (HTTP 404). Untuk menghubungkan Composio dari domain publik, deploy dengan backend Node (`node server.ts` / `npm start`) atau masukkan URL Server Backend `/api` Anda di bawah, lalu isi COMPOSIO_API_KEY dan COMPOSIO_USER_ID.'
-        : 'Masukkan COMPOSIO_API_KEY dan COMPOSIO_USER_ID Anda di bawah untuk menghubungkan YouTube, Instagram, dan Google Sheets.',
-    };
-  }
-
-  try {
-    const res = await directComposioFetch<Record<string, unknown>>('/auth_configs?limit=1', apiKey, {
-      method: 'GET',
-    });
-    if (res.status === 401 || res.status === 403) {
-      return {
-        configured: true,
-        source: 'custom-key',
-        reachable: false,
-        effectiveUserId,
-        backendUnavailable: true,
-        corsBlocked: false,
-        message: 'COMPOSIO_API_KEY tidak valid atau ditolak. Periksa kembali Project API Key Anda.',
-      };
-    }
-    if (!res.ok) {
-      return {
-        configured: true,
-        source: 'custom-key',
-        reachable: false,
-        effectiveUserId,
-        backendUnavailable: true,
-        corsBlocked: false,
-        message: extractComposioErrorText(res.data, `Server Composio mengembalikan HTTP ${res.status}.`),
-      };
-    }
-    return {
-      configured: true,
-      source: 'custom-key',
-      reachable: true,
-      effectiveUserId,
-      backendUnavailable: true,
-      corsBlocked: false,
-      message: `Terhubung langsung ke Composio API v3.1 (User ID: ${effectiveUserId}).`,
-    };
-  } catch (err) {
-    const corsBlocked = err instanceof ComposioCorsError;
-    return {
-      configured: true,
-      source: 'custom-key',
-      reachable: false,
-      effectiveUserId,
-      backendUnavailable: true,
-      corsBlocked,
-      message: err instanceof Error ? err.message : 'Gagal memverifikasi koneksi Composio.',
-    };
-  }
-}
-
-async function directListComposioConnections(
-  customApiKey?: string,
-  customUserId?: string
-): Promise<ComposioConnectionItem[]> {
-  const apiKey = (customApiKey || '').trim();
-  if (!apiKey) return [];
-  const targetUserId = await resolveEffectiveComposioUserId(customUserId);
-
-  const res = await directComposioFetch<{ items?: Array<Record<string, unknown>> } & Record<string, unknown>>(
-    `/connected_accounts?user_ids=${encodeURIComponent(targetUserId)}&limit=50`,
-    apiKey,
-    { method: 'GET' }
-  );
-
+export async function fetchIntegrationsStatus(): Promise<PlatformIntegrationStatusSummary> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/status', {
+    method: 'GET',
+  });
   if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      throw new Error('COMPOSIO_API_KEY tidak valid atau tidak memiliki izin.');
-    }
-    throw new Error(
-      extractComposioErrorText(res.data, 'Gagal mengambil daftar akun terhubung dari Composio.')
-    );
+    throw extractIntegrationError(json, res.status, 'Gagal memuat status integrasi platform');
   }
-
-  const items = Array.isArray(res.data.items)
-    ? res.data.items
-    : Array.isArray(res.data)
-    ? (res.data as unknown as Array<Record<string, unknown>>)
-    : [];
-
-  return items
-    .map(normalizeClientConnectedAccount)
-    .filter((item) => item.id && (!item.userId || item.userId === targetUserId));
+  return json as unknown as PlatformIntegrationStatusSummary;
 }
 
-async function directCreateComposioConnectLink(params: {
-  toolkitSlug: ComposioToolkitSlug;
-  authConfigId?: string;
-  callbackUrl?: string;
-  customApiKey?: string;
-  customUserId?: string;
-}): Promise<{ redirectUrl: string; linkId: string; authConfigId: string; toolkitSlug: string }> {
-  const apiKey = (params.customApiKey || '').trim();
-  if (!apiKey) {
-    throw new Error('Masukkan COMPOSIO_API_KEY terlebih dahulu.');
-  }
-
-  const targetUserId = await resolveEffectiveComposioUserId(params.customUserId);
-  let authConfigId = (params.authConfigId || '').trim();
-
-  if (!authConfigId) {
-    const lookupRes = await directComposioFetch<
-      { items?: Array<{ id?: string; status?: string; toolkit?: { slug?: string } }> } & Record<string, unknown>
-    >(`/auth_configs?toolkit_slug=${encodeURIComponent(params.toolkitSlug)}`, apiKey, {
-      method: 'GET',
-    });
-
-    if (!lookupRes.ok) {
-      if (lookupRes.status === 401 || lookupRes.status === 403) {
-        throw new Error('COMPOSIO_API_KEY tidak valid.');
-      }
-      throw new Error(
-        extractComposioErrorText(lookupRes.data, `Gagal memeriksa auth config ${params.toolkitSlug} di Composio.`)
-      );
-    }
-
-    const existingItems = Array.isArray(lookupRes.data.items) ? lookupRes.data.items : [];
-    const matched =
-      existingItems.find(
-        (it) =>
-          it.id &&
-          (!it.toolkit?.slug || it.toolkit.slug.toLowerCase() === params.toolkitSlug) &&
-          (!it.status || it.status.toUpperCase() === 'ENABLED')
-      ) ||
-      existingItems.find(
-        (it) => it.id && (!it.toolkit?.slug || it.toolkit.slug.toLowerCase() === params.toolkitSlug)
-      );
-
-    if (matched?.id) {
-      authConfigId = matched.id;
-    } else {
-      const toolkitNames: Record<ComposioToolkitSlug, string> = {
-        youtube: 'YouTube Managed Auth',
-        instagram: 'Instagram Managed Auth',
-        googlesheets: 'Google Sheets Managed Auth',
-        notion: 'Notion Managed Auth',
-      };
-      const createRes = await directComposioFetch<
-        { id?: string; auth_config?: { id?: string } } & Record<string, unknown>
-      >('/auth_configs', apiKey, {
-        method: 'POST',
-        body: JSON.stringify({
-          toolkit: { slug: params.toolkitSlug },
-          auth_config: {
-            type: 'use_composio_managed_auth',
-            name: `CreatorScale ${toolkitNames[params.toolkitSlug]}`,
-          },
-        }),
-      });
-
-      if (!createRes.ok) {
-        throw new Error(
-          extractComposioErrorText(
-            createRes.data,
-            `Toolkit ${params.toolkitSlug} memerlukan Auth Config di dashboard Composio (atau masukkan Auth Config ID ac_... Anda).`
-          )
-        );
-      }
-
-      authConfigId = String(createRes.data.id || createRes.data.auth_config?.id || '');
-    }
-  }
-
-  if (!authConfigId) {
-    throw new Error(`Auth Config ID untuk ${params.toolkitSlug} tidak ditemukan.`);
-  }
-
-  const linkBody: Record<string, unknown> = {
-    auth_config_id: authConfigId,
-    user_id: targetUserId,
-  };
-  if (params.callbackUrl && /^https:\/\//i.test(params.callbackUrl)) {
-    linkBody.callback_url = params.callbackUrl;
-  }
-
-  const linkRes = await directComposioFetch<
-    { id?: string; redirect_url?: string } & Record<string, unknown>
-  >('/connected_accounts/link', apiKey, {
+export async function saveYouTubeConfig(params: {
+  apiKey?: string;
+  channelId?: string;
+}): Promise<YouTubeIntegrationStatus> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/config', {
     method: 'POST',
-    body: JSON.stringify(linkBody),
-  });
-
-  if (!linkRes.ok || !linkRes.data.redirect_url) {
-    throw new Error(
-      extractComposioErrorText(linkRes.data, `Gagal membuat tautan otorisasi Composio untuk ${params.toolkitSlug}.`)
-    );
-  }
-
-  return {
-    redirectUrl: String(linkRes.data.redirect_url),
-    linkId: String(linkRes.data.id || ''),
-    authConfigId,
-    toolkitSlug: params.toolkitSlug,
-  };
-}
-
-async function directRemoveComposioConnection(
-  connectionId: string,
-  customApiKey?: string,
-  customUserId?: string
-): Promise<void> {
-  if (!/^[a-zA-Z0-9_-]{3,128}$/.test(connectionId)) {
-    throw new Error('ID koneksi Composio tidak valid.');
-  }
-  const apiKey = (customApiKey || '').trim();
-  if (!apiKey) {
-    throw new Error('COMPOSIO_API_KEY belum tersedia.');
-  }
-  const conns = await directListComposioConnections(apiKey, customUserId);
-  if (!conns.some((c) => c.id === connectionId)) {
-    throw new Error('Koneksi Composio tidak ditemukan pada User ID ini.');
-  }
-
-  const delRes = await directComposioFetch<Record<string, unknown>>(
-    `/connected_accounts/${encodeURIComponent(connectionId)}?revoke_on_delete=true`,
-    apiKey,
-    { method: 'DELETE' }
-  );
-  if (!delRes.ok) {
-    throw new Error(extractComposioErrorText(delRes.data, 'Gagal memutus koneksi akun di Composio.'));
-  }
-}
-
-function collectDirectSyncedItems(
-  obj: unknown,
-  topicsOut: string[],
-  captionsOut: string[],
-  imagesOut: string[],
-  depth = 0
-): void {
-  if (depth > 6 || !obj) return;
-  if (Array.isArray(obj)) {
-    for (const item of obj.slice(0, 20)) {
-      collectDirectSyncedItems(item, topicsOut, captionsOut, imagesOut, depth + 1);
-    }
-    return;
-  }
-  if (typeof obj !== 'object') return;
-  const rec = obj as Record<string, unknown>;
-  const title = typeof rec.title === 'string' ? rec.title.trim() : '';
-  const caption = typeof rec.caption === 'string' ? rec.caption.trim() : '';
-  const description = typeof rec.description === 'string' ? rec.description.trim() : '';
-  const mediaType = typeof rec.media_type === 'string' ? rec.media_type : '';
-  const mediaUrl = typeof rec.media_url === 'string' ? rec.media_url : '';
-  const thumbUrl = typeof rec.thumbnail_url === 'string' ? rec.thumbnail_url : '';
-
-  if (title && topicsOut.length < 12) {
-    topicsOut.push(description ? `${title} (${description.slice(0, 120)})` : title);
-  }
-  if (caption && captionsOut.length < 10) {
-    const prefix = mediaType ? `[${mediaType}] ` : '';
-    captionsOut.push(`${prefix}${caption.slice(0, 350)}`);
-    if (!title && topicsOut.length < 12) {
-      topicsOut.push(`${prefix}${caption.split('\n')[0].slice(0, 140)}`);
-    }
-  }
-  if (mediaUrl && imagesOut.length < 4 && /^https:\/\//i.test(mediaUrl)) {
-    imagesOut.push(mediaUrl);
-  }
-  if (thumbUrl && imagesOut.length < 4 && /^https:\/\//i.test(thumbUrl)) {
-    imagesOut.push(thumbUrl);
-  }
-
-  for (const val of Object.values(rec)) {
-    if (val && typeof val === 'object') {
-      collectDirectSyncedItems(val, topicsOut, captionsOut, imagesOut, depth + 1);
-    }
-  }
-}
-
-async function directSyncComposioChannelAnalysis(params: {
-  connectedAccountId: string;
-  toolkitSlug: 'youtube' | 'instagram';
-  channelUrl?: string;
-  business?: BusinessProfile | null;
-  product?: Product | null;
-  aiConfig: RuntimeAIConfigPayload;
-  customApiKey?: string;
-  customUserId?: string;
-}): Promise<AIResponseEnvelope<SocialChannelAnalysisOutput>> {
-  const apiKey = (params.customApiKey || '').trim();
-  if (!apiKey) {
-    throw new Error('COMPOSIO_API_KEY belum tersedia.');
-  }
-  if (!params.aiConfig.apiKey?.trim()) {
-    throw new Error(
-      'Server API lokal tidak aktif. Untuk analisis otomatis di mode browser langsung, masukkan juga API Key AI Anda di menu Settings.'
-    );
-  }
-
-  const targetUserId = await resolveEffectiveComposioUserId(params.customUserId);
-  const conns = await directListComposioConnections(apiKey, targetUserId);
-  const targetConn = conns.find((c) => c.id === params.connectedAccountId);
-  if (!targetConn) {
-    throw new Error('Akun Composio tidak ditemukan pada User ID ini.');
-  }
-
-  const toolsRes = await directComposioFetch<{ items?: Array<{ slug?: string; name?: string }> }>(
-    `/tools?toolkit_slug=${encodeURIComponent(params.toolkitSlug)}&limit=60`,
-    apiKey,
-    { method: 'GET' }
-  );
-  const availableTools =
-    toolsRes.ok && Array.isArray(toolsRes.data.items)
-      ? toolsRes.data.items.map((t) => String(t.slug || t.name || '').trim()).filter(Boolean)
-      : [];
-
-  const execTool = async (toolSlug: string, args: Record<string, unknown>) => {
-    const r = await directComposioFetch<{ data?: Record<string, unknown> } & Record<string, unknown>>(
-      `/tools/execute/${encodeURIComponent(toolSlug)}`,
-      apiKey,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          connected_account_id: params.connectedAccountId,
-          user_id: targetUserId,
-          arguments: args,
-        }),
-      }
-    );
-    return r.ok ? (r.data.data as Record<string, unknown>) || r.data : null;
-  };
-
-  const topics: string[] = [];
-  const captions: string[] = [];
-  const mediaUrls: string[] = [];
-  let channelNameHint = targetConn.accountLabel || '';
-  let resolvedUrl = (params.channelUrl || '').trim();
-
-  if (params.toolkitSlug === 'youtube') {
-    const chTool =
-      availableTools.find((t) => /GET_CHANNEL|LIST_CHANNELS|CHANNEL_INFO|MY_CHANNEL/i.test(t)) ||
-      'YOUTUBE_GET_CHANNEL_INFO';
-    const vidTool =
-      availableTools.find((t) => /LIST_VIDEOS|CHANNEL_VIDEOS|LIST_ACTIVITIES|SEARCH/i.test(t)) ||
-      'YOUTUBE_LIST_CHANNEL_VIDEOS';
-
-    const chData = await execTool(chTool, { mine: true, part: 'snippet,statistics' });
-    if (chData) {
-      collectDirectSyncedItems(chData, topics, captions, mediaUrls);
-      const rawJson = JSON.stringify(chData);
-      const handleMatch = /"customUrl":"(@[^"]+)"/.exec(rawJson);
-      const titleMatch = /"title":"([^"]{2,100})"/.exec(rawJson);
-      if (titleMatch?.[1]) channelNameHint = titleMatch[1];
-      if (!resolvedUrl && handleMatch?.[1]) resolvedUrl = `https://www.youtube.com/${handleMatch[1]}`;
-    }
-    const vidData = await execTool(vidTool, { mine: true, maxResults: 10, part: 'snippet' });
-    if (vidData) collectDirectSyncedItems(vidData, topics, captions, mediaUrls);
-    if (!resolvedUrl) resolvedUrl = 'https://www.youtube.com/';
-  } else {
-    const profTool =
-      availableTools.find((t) => /GET_USER_INFO|GET_PROFILE|USER_DETAILS|ME/i.test(t)) ||
-      'INSTAGRAM_GET_USER_INFO';
-    const mediaTool =
-      availableTools.find((t) => /GET_USER_MEDIA|LIST_MEDIA|GET_MEDIA/i.test(t)) ||
-      'INSTAGRAM_GET_USER_MEDIA';
-
-    const profData = await execTool(profTool, {});
-    if (profData) {
-      const rawJson = JSON.stringify(profData);
-      const userMatch = /"username":"([^"]{2,60})"/.exec(rawJson);
-      const nameMatch = /"name":"([^"]{2,100})"/.exec(rawJson);
-      if (nameMatch?.[1]) channelNameHint = nameMatch[1];
-      else if (userMatch?.[1]) channelNameHint = `@${userMatch[1]}`;
-      if (!resolvedUrl && userMatch?.[1]) resolvedUrl = `https://www.instagram.com/${userMatch[1]}/`;
-    }
-    const mediaData = await execTool(mediaTool, { limit: 10 });
-    if (mediaData) collectDirectSyncedItems(mediaData, topics, captions, mediaUrls);
-    if (!resolvedUrl) resolvedUrl = 'https://www.instagram.com/';
-  }
-
-  const prompt = `Analisis akun/channel ${params.toolkitSlug.toUpperCase()} berikut dalam Bahasa Indonesia dan kembalikan HANYA JSON valid sesuai struktur:
-{
-  "channelName": "string",
-  "handle": "string",
-  "niche": "string",
-  "subNiche": "string",
-  "summary": "string",
-  "videoTopics": ["string"],
-  "languageStyle": "string",
-  "carouselAnalysis": "string",
-  "visualStyle": "string",
-  "targetAudience": "string",
-  "contentPillars": ["string"],
-  "hookPatterns": ["string"],
-  "ctaPatterns": ["string"],
-  "recentTopicsObserved": ["string"]
-}
-
-URL: ${resolvedUrl}
-Nama Channel Hint: ${channelNameHint || '-'}
-Bisnis Pengguna: ${params.business?.businessName || '-'}
-Produk Pengguna: ${params.product?.name || '-'}
-Topik Teramati: ${topics.join('; ') || '-'}
-Sampel Caption: ${captions.join('\n') || '-'}`;
-
-  const chatRes = await directFetchProviderChat({
-    aiConfig: params.aiConfig,
-    systemInstruction:
-      'Anda adalah ahli strategi konten YouTube & Instagram. Jawab HANYA dengan satu objek JSON valid tanpa teks tambahan.',
-    history: [],
-    message: prompt,
-  });
-
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(chatRes.result.reply);
-  const candidate = (fenced ? fenced[1] : chatRes.result.reply).trim();
-  const parsed = JSON.parse(candidate.slice(candidate.indexOf('{'), candidate.lastIndexOf('}') + 1)) as Partial<SocialChannelAnalysisOutput>;
-
-  return {
-    result: {
-      platform: params.toolkitSlug,
-      url: resolvedUrl,
-      channelName: parsed.channelName || channelNameHint || `Channel ${params.toolkitSlug}`,
-      handle: parsed.handle || '',
-      niche: parsed.niche || 'Konten Kreator & Bisnis',
-      subNiche: parsed.subNiche || '',
-      summary: parsed.summary || 'Analisis channel berhasil disinkronkan dari Composio.',
-      videoTopics: Array.isArray(parsed.videoTopics) ? parsed.videoTopics : topics.slice(0, 6),
-      languageStyle: parsed.languageStyle || 'Santai, informatif, dan persuasif',
-      carouselAnalysis: parsed.carouselAnalysis || '',
-      visualStyle: parsed.visualStyle || '',
-      targetAudience: parsed.targetAudience || '',
-      contentPillars: Array.isArray(parsed.contentPillars) ? parsed.contentPillars : [],
-      hookPatterns: Array.isArray(parsed.hookPatterns) ? parsed.hookPatterns : [],
-      ctaPatterns: Array.isArray(parsed.ctaPatterns) ? parsed.ctaPatterns : [],
-      recentTopicsObserved: Array.isArray(parsed.recentTopicsObserved) ? parsed.recentTopicsObserved : topics.slice(0, 6),
-      sourceMethod: 'composio-sync',
+    body: {
+      apiKey: params.apiKey,
+      channelId: params.channelId,
     },
-    meta: chatRes.meta,
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Gagal menyimpan konfigurasi YouTube');
+  }
+  return json as unknown as YouTubeIntegrationStatus;
+}
+
+export async function testYouTubeConnection(params?: {
+  apiKey?: string;
+  channelId?: string;
+}): Promise<{
+  ok: boolean;
+  integration: YouTubeIntegrationStatus;
+  channelPreview?: { channelId: string; channelName: string };
+}> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/test', {
+    method: 'POST',
+    body: {
+      apiKey: params?.apiKey,
+      channelId: params?.channelId,
+    },
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Uji koneksi YouTube Data API gagal');
+  }
+  return json as unknown as {
+    ok: boolean;
+    integration: YouTubeIntegrationStatus;
+    channelPreview?: { channelId: string; channelName: string };
   };
 }
 
-export async function fetchComposioStatus(
-  customApiKey?: string,
-  customUserId?: string,
-  customBackendUrl?: string
-): Promise<ComposioStatusInfo> {
-  const effectiveBackendUrl = await resolveComposioBackendBaseUrl(customBackendUrl);
-  try {
-    const { res, json } = await composioAuthorizedFetch('/api/composio/status', {
-      method: 'GET',
-      customApiKey,
-      customUserId,
-      customBackendUrl: effectiveBackendUrl,
-    });
-    const payload = (json || {}) as Partial<ComposioStatusInfo> & { error?: string };
-    if (!res.ok) {
-      throw new Error(payload.error || `Gagal memeriksa status Composio (HTTP ${res.status}).`);
-    }
-    return payload as ComposioStatusInfo;
-  } catch (err) {
-    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
-      if (effectiveBackendUrl) {
-        const effectiveUserId = await resolveEffectiveComposioUserId(customUserId);
-        return {
-          configured: Boolean((customApiKey || '').trim()),
-          source: (customApiKey || '').trim() ? 'custom-key' : 'none',
-          reachable: false,
-          effectiveUserId,
-          backendUnavailable: true,
-          corsBlocked: !isLocalhostBrowser(),
-          message: `Server Backend ${effectiveBackendUrl} tidak merespons atau memblokir origin ini. Pastikan server node server.ts aktif dan menambahkan origin website ini ke CORS_ALLOWED_ORIGINS.`,
-        };
-      }
-      return await directGetComposioStatus(customApiKey, customUserId);
-    }
-    throw err;
+export async function disconnectYouTubeIntegration(): Promise<YouTubeIntegrationStatus> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/disconnect', {
+    method: 'POST',
+    body: {},
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Gagal memutus koneksi YouTube');
   }
+  return json as unknown as YouTubeIntegrationStatus;
 }
 
-export async function fetchComposioConnections(
-  customApiKey?: string,
-  customUserId?: string,
-  customBackendUrl?: string
-): Promise<ComposioConnectionItem[]> {
-  try {
-    const { res, json } = await composioAuthorizedFetch('/api/composio/connections', {
-      method: 'GET',
-      customApiKey,
-      customUserId,
-      customBackendUrl,
-    });
-    const payload = (json || {}) as {
-      connections?: ComposioConnectionItem[];
-      error?: string;
-    };
-    if (!res.ok) {
-      throw new Error(payload.error || `Gagal memuat daftar koneksi Composio (HTTP ${res.status}).`);
-    }
-    return payload.connections || [];
-  } catch (err) {
-    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
-      return await directListComposioConnections(customApiKey, customUserId);
-    }
-    throw err;
+export async function syncYouTubeAnalytics(params?: {
+  channelId?: string;
+  maxVideos?: number;
+}): Promise<{
+  analytics: YouTubeAnalyticsData;
+  integration: YouTubeIntegrationStatus;
+}> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/sync', {
+    method: 'POST',
+    body: {
+      channelId: params?.channelId,
+      maxVideos: params?.maxVideos ?? 24,
+    },
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Gagal menyinkronkan analitik YouTube');
   }
+  return json as unknown as {
+    analytics: YouTubeAnalyticsData;
+    integration: YouTubeIntegrationStatus;
+  };
 }
 
-export async function initiateComposioConnect(params: {
-  toolkitSlug: ComposioToolkitSlug;
-  authConfigId?: string;
-  callbackUrl?: string;
-  customApiKey?: string;
-  customUserId?: string;
-  customBackendUrl?: string;
-}): Promise<{ redirectUrl: string; linkId: string; authConfigId: string; toolkitSlug: string }> {
-  try {
-    const { res, json } = await composioAuthorizedFetch('/api/composio/connect', {
-      method: 'POST',
-      body: {
-        toolkitSlug: params.toolkitSlug,
-        authConfigId: params.authConfigId,
-        callbackUrl: params.callbackUrl,
-        composioUserId: params.customUserId,
-      },
-      customApiKey: params.customApiKey,
-      customUserId: params.customUserId,
-      customBackendUrl: params.customBackendUrl,
-    });
-    const payload = (json || {}) as {
-      redirectUrl?: string;
-      linkId?: string;
-      authConfigId?: string;
-      toolkitSlug?: string;
-      error?: string;
-    };
-    if (!res.ok || !payload.redirectUrl) {
-      throw new Error(payload.error || `Gagal membuat tautan koneksi Composio (HTTP ${res.status}).`);
-    }
-    return {
-      redirectUrl: payload.redirectUrl,
-      linkId: payload.linkId || '',
-      authConfigId: payload.authConfigId || '',
-      toolkitSlug: payload.toolkitSlug || params.toolkitSlug,
-    };
-  } catch (err) {
-    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
-      return await directCreateComposioConnectLink(params);
-    }
-    throw err;
+export async function saveInstagramConfig(params: {
+  accessToken?: string;
+  igUserId?: string;
+}): Promise<InstagramIntegrationStatus> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/config', {
+    method: 'POST',
+    body: {
+      accessToken: params.accessToken,
+      igUserId: params.igUserId,
+    },
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Gagal menyimpan konfigurasi Instagram');
   }
+  return json as unknown as InstagramIntegrationStatus;
 }
 
-export async function removeComposioConnection(
-  connectionId: string,
-  customApiKey?: string,
-  customUserId?: string,
-  customBackendUrl?: string
-): Promise<void> {
-  try {
-    const { res, json } = await composioAuthorizedFetch(
-      `/api/composio/connections/${encodeURIComponent(connectionId)}`,
-      {
-        method: 'DELETE',
-        customApiKey,
-        customUserId,
-        customBackendUrl,
-      }
-    );
-    const payload = (json || {}) as { error?: string };
-    if (!res.ok) {
-      throw new Error(payload.error || `Gagal memutus akun Composio (HTTP ${res.status}).`);
-    }
-  } catch (err) {
-    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
-      await directRemoveComposioConnection(connectionId, customApiKey, customUserId);
-      return;
-    }
-    throw err;
+export async function testInstagramConnection(params?: {
+  accessToken?: string;
+  igUserId?: string;
+}): Promise<{
+  ok: boolean;
+  integration: InstagramIntegrationStatus;
+  profilePreview?: { username: string; name: string; igUserId: string };
+}> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/test', {
+    method: 'POST',
+    body: {
+      accessToken: params?.accessToken,
+      igUserId: params?.igUserId,
+    },
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Uji koneksi Instagram Graph API gagal');
   }
+  return json as unknown as {
+    ok: boolean;
+    integration: InstagramIntegrationStatus;
+    profilePreview?: { username: string; name: string; igUserId: string };
+  };
 }
 
-export async function syncComposioChannelAnalysis(params: {
-  connectedAccountId: string;
-  toolkitSlug: 'youtube' | 'instagram';
-  channelUrl?: string;
-  business?: BusinessProfile | null;
-  product?: Product | null;
-  aiConfig?: RuntimeAIConfigPayload;
-  customApiKey?: string;
-  customUserId?: string;
-  customBackendUrl?: string;
-}): Promise<AIResponseEnvelope<SocialChannelAnalysisOutput>> {
-  const session = await getActiveSession();
-  if (!session) {
-    throw new Error('Silakan masuk terlebih dahulu untuk menyinkronkan data channel.');
+export async function disconnectInstagramIntegration(): Promise<InstagramIntegrationStatus> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/disconnect', {
+    method: 'POST',
+    body: {},
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Gagal memutus koneksi Instagram');
   }
-  const activeAiConfig = params.aiConfig || getActiveRuntimeAIConfig(session.userId);
+  return json as unknown as InstagramIntegrationStatus;
+}
 
-  try {
-    const { res, json } = await composioAuthorizedFetch('/api/composio/sync-channel', {
-      method: 'POST',
-      body: {
-        connectedAccountId: params.connectedAccountId,
-        toolkitSlug: params.toolkitSlug,
-        channelUrl: params.channelUrl,
-        composioUserId: params.customUserId,
-        business: toBusinessPayload(params.business),
-        product: toProductPayload(params.product),
-        aiConfig: activeAiConfig,
-        model: activeAiConfig.model,
-      },
-      customApiKey: params.customApiKey,
-      customUserId: params.customUserId,
-      customBackendUrl: params.customBackendUrl,
-    });
-    const payload = (json || {}) as unknown as AIResponseEnvelope<SocialChannelAnalysisOutput> & {
-      error?: string;
-    };
-    if (!res.ok) {
-      throw new Error(payload.error || `Gagal menyinkronkan data channel dari Composio (HTTP ${res.status}).`);
-    }
-    return payload;
-  } catch (err) {
-    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
-      return await directSyncComposioChannelAnalysis({
-        connectedAccountId: params.connectedAccountId,
-        toolkitSlug: params.toolkitSlug,
-        channelUrl: params.channelUrl,
-        business: params.business,
-        product: params.product,
-        aiConfig: activeAiConfig,
-        customApiKey: params.customApiKey,
-        customUserId: params.customUserId,
-      });
-    }
-    throw err;
+export async function syncInstagramAnalytics(params?: {
+  days?: number;
+}): Promise<{
+  analytics: InstagramAnalyticsData;
+  integration: InstagramIntegrationStatus;
+}> {
+  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/sync', {
+    method: 'POST',
+    body: {
+      days: params?.days ?? 30,
+    },
+  });
+  if (!res.ok) {
+    throw extractIntegrationError(json, res.status, 'Gagal menyinkronkan analitik Instagram');
   }
+  return json as unknown as {
+    analytics: InstagramAnalyticsData;
+    integration: InstagramIntegrationStatus;
+  };
 }

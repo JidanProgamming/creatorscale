@@ -7,10 +7,12 @@ import {
   ChatSession,
   ContentFolder,
   ContentGeneration,
+  InstagramAnalyticsData,
   Product,
   SavedContent,
   SocialChannel,
   UserProfile,
+  YouTubeAnalyticsData,
 } from '../types/marketscale';
 import {
   assertOwnership,
@@ -1084,3 +1086,143 @@ export async function updateSocialChannel(
 export async function deleteSocialChannel(uid: string, id: string): Promise<void> {
   await deleteUserDataById(id, uid);
 }
+
+// =========================================================================
+// YOUTUBE & INSTAGRAM ANALYTICS CACHE + HISTORICAL SNAPSHOTS (NO CREDENTIALS)
+// =========================================================================
+
+export function subscribeYouTubeAnalytics(
+  uid: string,
+  onData: (data: YouTubeAnalyticsData | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  return subscribeUserTypedCollection<YouTubeAnalyticsData>(
+    uid,
+    'youtube_analytics',
+    (a, b) => toMillis(b.syncedAt) - toMillis(a.syncedAt),
+    (items) => onData(items[0] || null),
+    onError
+  );
+}
+
+export async function saveYouTubeAnalytics(
+  uid: string,
+  incoming: YouTubeAnalyticsData
+): Promise<YouTubeAnalyticsData> {
+  if (!uid) throw new Error('Autentikasi diperlukan untuk menyimpan analitik YouTube.');
+  const docId = `yt_analytics_${uid}`;
+  const existing = await getUserDataById<YouTubeAnalyticsData>(docId);
+  const nowIso = new Date().toISOString();
+
+  const existingSnapshots =
+    existing && existing.userId === uid && existing.data.channel.channelId === incoming.channel.channelId
+      ? existing.data.snapshots || []
+      : [];
+
+  // Keep up to 60 chronological historical snapshots per channel without duplicating identical minute entries
+  const mergedSnapshots = [...existingSnapshots];
+  for (const snap of incoming.snapshots || []) {
+    const duplicateIdx = mergedSnapshots.findIndex(
+      (s) => s.dateLabel === snap.dateLabel && s.timestamp.slice(0, 16) === snap.timestamp.slice(0, 16)
+    );
+    if (duplicateIdx >= 0) {
+      mergedSnapshots[duplicateIdx] = snap;
+    } else {
+      mergedSnapshots.push(snap);
+    }
+  }
+  mergedSnapshots.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  const cleanData: YouTubeAnalyticsData = {
+    ...incoming,
+    snapshots: mergedSnapshots.slice(-60),
+  };
+
+  await putUserData({
+    id: docId,
+    userId: uid,
+    dataType: 'youtube_analytics',
+    data: cleanData,
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+  });
+
+  return cleanData;
+}
+
+export async function clearYouTubeAnalytics(uid: string): Promise<void> {
+  if (!uid) return;
+  const docId = `yt_analytics_${uid}`;
+  const existing = await getUserDataById<YouTubeAnalyticsData>(docId);
+  if (existing && existing.userId === uid) {
+    await deleteUserDataById(docId, uid);
+  }
+}
+
+export function subscribeInstagramAnalytics(
+  uid: string,
+  onData: (data: InstagramAnalyticsData | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  return subscribeUserTypedCollection<InstagramAnalyticsData>(
+    uid,
+    'instagram_analytics',
+    (a, b) => toMillis(b.syncedAt) - toMillis(a.syncedAt),
+    (items) => onData(items[0] || null),
+    onError
+  );
+}
+
+export async function saveInstagramAnalytics(
+  uid: string,
+  incoming: InstagramAnalyticsData
+): Promise<InstagramAnalyticsData> {
+  if (!uid) throw new Error('Autentikasi diperlukan untuk menyimpan analitik Instagram.');
+  const docId = `ig_analytics_${uid}`;
+  const existing = await getUserDataById<InstagramAnalyticsData>(docId);
+  const nowIso = new Date().toISOString();
+
+  const existingSnapshots =
+    existing && existing.userId === uid && existing.data.profile.userId === incoming.profile.userId
+      ? existing.data.snapshots || []
+      : [];
+
+  const mergedSnapshots = [...existingSnapshots];
+  for (const snap of incoming.snapshots || []) {
+    const duplicateIdx = mergedSnapshots.findIndex(
+      (s) => s.dateLabel === snap.dateLabel && s.timestamp.slice(0, 16) === snap.timestamp.slice(0, 16)
+    );
+    if (duplicateIdx >= 0) {
+      mergedSnapshots[duplicateIdx] = snap;
+    } else {
+      mergedSnapshots.push(snap);
+    }
+  }
+  mergedSnapshots.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  const cleanData: InstagramAnalyticsData = {
+    ...incoming,
+    snapshots: mergedSnapshots.slice(-60),
+  };
+
+  await putUserData({
+    id: docId,
+    userId: uid,
+    dataType: 'instagram_analytics',
+    data: cleanData,
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+  });
+
+  return cleanData;
+}
+
+export async function clearInstagramAnalytics(uid: string): Promise<void> {
+  if (!uid) return;
+  const docId = `ig_analytics_${uid}`;
+  const existing = await getUserDataById<InstagramAnalyticsData>(docId);
+  if (existing && existing.userId === uid) {
+    await deleteUserDataById(docId, uid);
+  }
+}
+

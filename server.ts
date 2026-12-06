@@ -34,13 +34,29 @@ import type {
 } from './src/server/prompts.ts';
 import { analyzeSocialChannel } from './src/server/socialAnalyzer.ts';
 import {
-  createComposioConnectLink,
-  disconnectComposioAccount,
-  getComposioStatus,
-  listComposioConnections,
-  syncSocialDataViaComposio,
-  validateToolkitSlug,
-} from './src/server/composioService.ts';
+  disconnectInstagramForUser,
+  disconnectYouTubeForUser,
+  getAllPlatformStatusesForUser,
+  getInstagramStatusForUser,
+  getYouTubeStatusForUser,
+  resolveInstagramCredentials,
+  resolveYouTubeCredentials,
+  saveInstagramConfigForUser,
+  saveYouTubeConfigForUser,
+  setInstagramTestStateForUser,
+  setYouTubeTestStateForUser,
+} from './src/server/platformStore.ts';
+import {
+  fetchYouTubeChannelAnalytics,
+  parseYouTubeChannelInput,
+  testYouTubeApiConnection,
+  validateYouTubeApiKeyFormat,
+} from './src/server/youtubeService.ts';
+import {
+  fetchInstagramAccountAnalytics,
+  testInstagramApiConnection,
+  validateInstagramCredentialsInput,
+} from './src/server/instagramService.ts';
 import type { SocialPlatform } from './src/types/marketscale.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -96,7 +112,7 @@ app.use('/api', (req: Request, res: Response, next: () => void) => {
     res.setHeader('Vary', 'Origin');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-composio-api-key, x-composio-user-id'
+      'Content-Type, Authorization'
     );
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') {
@@ -1401,165 +1417,317 @@ app.post('/api/ai/analyze-channel', requireAuth, async (req: AuthRequest, res: R
   }
 });
 
-// 12. Composio Integration Proxy Routes
-function readComposioHeaderKey(req: Request): string {
-  const headerVal = req.headers['x-composio-api-key'];
-  return typeof headerVal === 'string' ? headerVal.trim() : '';
-}
-
-function readComposioHeaderUserId(req: Request): string {
-  const headerVal = req.headers['x-composio-user-id'];
-  return typeof headerVal === 'string' ? headerVal.trim() : '';
-}
-
-app.get('/api/composio/status', requireAuth, async (req: AuthRequest, res: Response) => {
+// 12. Official YouTube Data API v3 & Instagram Graph API Integration Routes
+app.get('/api/integrations/status', requireAuth, (req: AuthRequest, res: Response) => {
   const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 40)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan status Composio.' });
+  if (!checkRateLimit(uid, req, 60)) {
+    res.status(429).json({ error: 'Terlalu banyak permintaan status integrasi. Mohon tunggu sebentar.' });
     return;
   }
-  try {
-    const status = await getComposioStatus(
-      readComposioHeaderKey(req),
-      uid,
-      readComposioHeaderUserId(req)
-    );
-    res.json(status);
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    res.status(mapped.status).json({ error: mapped.message });
-  }
+  res.json(getAllPlatformStatusesForUser(uid));
 });
 
-app.get('/api/composio/connections', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 40)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan daftar koneksi Composio.' });
-    return;
-  }
-  try {
-    const connections = await listComposioConnections(
-      uid,
-      readComposioHeaderKey(req),
-      readComposioHeaderUserId(req)
-    );
-    res.json({ connections });
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    res.status(mapped.status).json({ error: mapped.message });
-  }
-});
-
-app.post('/api/composio/connect', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/integrations/youtube/config', requireAuth, (req: AuthRequest, res: Response) => {
   const uid = req.user!.uid;
   if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak percobaan koneksi Composio.' });
+    res.status(429).json({ error: 'Terlalu banyak permintaan konfigurasi YouTube.' });
     return;
   }
-  try {
-    const { toolkitSlug, authConfigId, callbackUrl, composioUserId } = req.body as {
-      toolkitSlug: string;
-      authConfigId?: string;
-      callbackUrl?: string;
-      composioUserId?: string;
-    };
-    const validSlug = validateToolkitSlug(toolkitSlug);
-    const linkResult = await createComposioConnectLink({
-      uid,
-      toolkitSlug: validSlug,
-      authConfigId,
-      callbackUrl,
-      customKeyOverride: readComposioHeaderKey(req),
-      customUserIdOverride: readComposioHeaderUserId(req) || composioUserId,
-    });
-    res.json(linkResult);
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    res.status(mapped.status).json({ error: mapped.message });
-  }
-});
 
-app.delete('/api/composio/connections/:connectionId', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 20)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan pemutusan koneksi Composio.' });
-    return;
-  }
   try {
-    const connectionId = String(req.params.connectionId || '');
-    await disconnectComposioAccount(
-      uid,
-      connectionId,
-      readComposioHeaderKey(req),
-      readComposioHeaderUserId(req)
-    );
-    res.json({ ok: true });
-  } catch (err) {
-    const mapped = mapAIErrorMessage(err);
-    res.status(mapped.status).json({ error: mapped.message });
-  }
-});
+    const body = (req.body || {}) as { apiKey?: string; channelId?: string };
+    const existing = resolveYouTubeCredentials(uid);
+    const nextKeyRaw = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+    const nextChannelRaw = typeof body.channelId === 'string' ? body.channelId.trim() : '';
 
-app.post('/api/composio/sync-channel', requireAuth, async (req: AuthRequest, res: Response) => {
-  const uid = req.user!.uid;
-  if (!checkRateLimit(uid, req, 15)) {
-    res.status(429).json({ error: 'Terlalu banyak permintaan sinkronisasi Composio.' });
-    return;
-  }
-  try {
-    const {
-      connectedAccountId,
-      toolkitSlug,
-      channelUrl,
-      composioUserId,
-      business,
-      product,
-      model,
-      aiConfig,
-    } = req.body as {
-      connectedAccountId: string;
-      toolkitSlug: string;
-      channelUrl?: string;
-      composioUserId?: string;
-      business?: BusinessContextInput;
-      product?: ProductContextInput;
-      model?: string;
-      aiConfig?: RuntimeAIOptions;
-    };
-
-    const validSlug = validateToolkitSlug(toolkitSlug);
-    if (validSlug !== 'youtube' && validSlug !== 'instagram') {
-      res.status(400).json({ error: 'Sinkronisasi analisis channel hanya mendukung toolkit youtube atau instagram.' });
+    if (nextKeyRaw) {
+      validateYouTubeApiKeyFormat(nextKeyRaw);
+    } else if (!existing.apiKey) {
+      res.status(400).json({ error: 'YOUTUBE_API_KEY wajib diisi.' });
       return;
     }
 
-    const synced = await syncSocialDataViaComposio({
-      uid,
-      connectedAccountId,
-      toolkitSlug: validSlug,
-      channelUrl,
-      customKeyOverride: readComposioHeaderKey(req),
-      customUserIdOverride: readComposioHeaderUserId(req) || composioUserId,
+    if (nextChannelRaw) {
+      parseYouTubeChannelInput(nextChannelRaw);
+    }
+
+    saveYouTubeConfigForUser(uid, {
+      apiKey: nextKeyRaw || undefined,
+      channelId: typeof body.channelId === 'string' ? nextChannelRaw : undefined,
     });
 
-    const { analysis, meta } = await analyzeSocialChannel({
-      url: synced.channelUrl,
-      platform: validSlug,
-      channelNameHint: synced.channelNameHint,
-      recentTopicsFromSync: synced.recentTopics,
-      sampleCaptions: synced.sampleCaptions,
-      remoteMediaUrls: synced.mediaUrls,
-      sourceMethodOverride: 'composio-sync',
-      business,
-      product,
-      model,
-      aiConfig,
-    });
-
-    res.json({ result: analysis, meta });
+    res.json(getYouTubeStatusForUser(uid));
   } catch (err) {
     const mapped = mapAIErrorMessage(err);
     res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/integrations/youtube/test', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 20)) {
+    res.status(429).json({ error: 'Terlalu banyak percobaan koneksi YouTube.' });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as { apiKey?: string; channelId?: string };
+    const existing = resolveYouTubeCredentials(uid);
+    const apiKey = (typeof body.apiKey === 'string' ? body.apiKey.trim() : '') || existing.apiKey;
+    const channelId =
+      typeof body.channelId === 'string' ? body.channelId.trim() : existing.channelId;
+
+    if (!apiKey) {
+      res.status(400).json({
+        error: 'YOUTUBE_API_KEY belum tersedia. Masukkan API Key YouTube terlebih dahulu.',
+      });
+      return;
+    }
+
+    const testResult = await testYouTubeApiConnection({ apiKey, channelId });
+    saveYouTubeConfigForUser(uid, {
+      apiKey: typeof body.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : undefined,
+      channelId: testResult.resolvedChannelId || channelId,
+    });
+    setYouTubeTestStateForUser(uid, {
+      status: 'connected',
+      message: testResult.message,
+      channelId: testResult.resolvedChannelId || channelId,
+    });
+
+    res.json({
+      ok: true,
+      integration: getYouTubeStatusForUser(uid),
+      channelPreview: testResult.resolvedChannelId
+        ? {
+            channelId: testResult.resolvedChannelId,
+            channelName: testResult.channelName || '',
+          }
+        : undefined,
+    });
+  } catch (err) {
+    const mapped = mapAIErrorMessage(err);
+    setYouTubeTestStateForUser(uid, {
+      status: 'error',
+      message: mapped.message,
+    });
+    res.status(mapped.status).json({
+      error: mapped.message,
+      integration: getYouTubeStatusForUser(uid),
+    });
+  }
+});
+
+app.post('/api/integrations/youtube/disconnect', requireAuth, (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 20)) {
+    res.status(429).json({ error: 'Terlalu banyak permintaan pemutusan integrasi YouTube.' });
+    return;
+  }
+  disconnectYouTubeForUser(uid);
+  res.json(getYouTubeStatusForUser(uid));
+});
+
+app.post('/api/integrations/youtube/sync', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 20)) {
+    res.status(429).json({ error: 'Terlalu banyak permintaan sinkronisasi YouTube. Mohon tunggu sebentar.' });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as { channelId?: string; maxVideos?: number };
+    const creds = resolveYouTubeCredentials(uid);
+    if (!creds.apiKey) {
+      res.status(400).json({
+        error: 'YouTube Data API belum terhubung. Atur YOUTUBE_API_KEY di halaman Integrasi Platform.',
+      });
+      return;
+    }
+
+    const targetChannel =
+      (typeof body.channelId === 'string' ? body.channelId.trim() : '') || creds.channelId;
+    if (!targetChannel) {
+      res.status(400).json({
+        error:
+          'YouTube Channel ID atau @handle belum diisi. Masukkan di halaman Integrasi Platform atau pada filter YouTube.',
+      });
+      return;
+    }
+
+    const analytics = await fetchYouTubeChannelAnalytics({
+      apiKey: creds.apiKey,
+      channelId: targetChannel,
+      maxVideos: typeof body.maxVideos === 'number' ? body.maxVideos : 24,
+    });
+
+    setYouTubeTestStateForUser(uid, {
+      status: 'connected',
+      message: `Tersinkronisasi dengan channel "${analytics.channel.channelName}" (${analytics.channel.channelId}).`,
+      channelId: analytics.channel.channelId,
+    });
+
+    res.json({
+      analytics,
+      integration: getYouTubeStatusForUser(uid),
+    });
+  } catch (err) {
+    const mapped = mapAIErrorMessage(err);
+    setYouTubeTestStateForUser(uid, {
+      status: 'error',
+      message: mapped.message,
+    });
+    res.status(mapped.status).json({
+      error: mapped.message,
+      integration: getYouTubeStatusForUser(uid),
+    });
+  }
+});
+
+app.post('/api/integrations/instagram/config', requireAuth, (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 20)) {
+    res.status(429).json({ error: 'Terlalu banyak permintaan konfigurasi Instagram.' });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as { accessToken?: string; igUserId?: string };
+    const existing = resolveInstagramCredentials(uid);
+    const accessToken =
+      (typeof body.accessToken === 'string' ? body.accessToken.trim() : '') || existing.accessToken;
+    const igUserId =
+      (typeof body.igUserId === 'string' ? body.igUserId.trim() : '') || existing.igUserId;
+
+    validateInstagramCredentialsInput({ accessToken, igUserId });
+
+    saveInstagramConfigForUser(uid, {
+      accessToken:
+        typeof body.accessToken === 'string' && body.accessToken.trim()
+          ? body.accessToken.trim()
+          : undefined,
+      igUserId,
+    });
+
+    res.json(getInstagramStatusForUser(uid));
+  } catch (err) {
+    const mapped = mapAIErrorMessage(err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/integrations/instagram/test', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 20)) {
+    res.status(429).json({ error: 'Terlalu banyak percobaan koneksi Instagram.' });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as { accessToken?: string; igUserId?: string };
+    const existing = resolveInstagramCredentials(uid);
+    const accessToken =
+      (typeof body.accessToken === 'string' ? body.accessToken.trim() : '') || existing.accessToken;
+    const igUserId =
+      (typeof body.igUserId === 'string' ? body.igUserId.trim() : '') || existing.igUserId;
+
+    if (!accessToken || !igUserId) {
+      res.status(400).json({
+        error: 'INSTAGRAM_ACCESS_TOKEN dan INSTAGRAM_USER_ID wajib diisi untuk menguji koneksi.',
+      });
+      return;
+    }
+
+    const testResult = await testInstagramApiConnection({ accessToken, igUserId });
+    saveInstagramConfigForUser(uid, {
+      accessToken:
+        typeof body.accessToken === 'string' && body.accessToken.trim()
+          ? body.accessToken.trim()
+          : undefined,
+      igUserId: testResult.igUserId,
+    });
+    setInstagramTestStateForUser(uid, {
+      status: 'connected',
+      message: testResult.message,
+      igUserId: testResult.igUserId,
+    });
+
+    res.json({
+      ok: true,
+      integration: getInstagramStatusForUser(uid),
+      profilePreview: {
+        username: testResult.username,
+        name: testResult.name,
+        igUserId: testResult.igUserId,
+      },
+    });
+  } catch (err) {
+    const mapped = mapAIErrorMessage(err);
+    setInstagramTestStateForUser(uid, {
+      status: 'error',
+      message: mapped.message,
+    });
+    res.status(mapped.status).json({
+      error: mapped.message,
+      integration: getInstagramStatusForUser(uid),
+    });
+  }
+});
+
+app.post('/api/integrations/instagram/disconnect', requireAuth, (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 20)) {
+    res.status(429).json({ error: 'Terlalu banyak permintaan pemutusan integrasi Instagram.' });
+    return;
+  }
+  disconnectInstagramForUser(uid);
+  res.json(getInstagramStatusForUser(uid));
+});
+
+app.post('/api/integrations/instagram/sync', requireAuth, async (req: AuthRequest, res: Response) => {
+  const uid = req.user!.uid;
+  if (!checkRateLimit(uid, req, 20)) {
+    res.status(429).json({ error: 'Terlalu banyak permintaan sinkronisasi Instagram. Mohon tunggu sebentar.' });
+    return;
+  }
+
+  try {
+    const body = (req.body || {}) as { days?: number };
+    const creds = resolveInstagramCredentials(uid);
+    if (!creds.accessToken || !creds.igUserId) {
+      res.status(400).json({
+        error:
+          'Instagram Graph API belum terhubung. Atur INSTAGRAM_ACCESS_TOKEN dan INSTAGRAM_USER_ID di halaman Integrasi Platform.',
+      });
+      return;
+    }
+
+    const analytics = await fetchInstagramAccountAnalytics({
+      accessToken: creds.accessToken,
+      igUserId: creds.igUserId,
+      days: typeof body.days === 'number' ? body.days : 30,
+    });
+
+    setInstagramTestStateForUser(uid, {
+      status: 'connected',
+      message: `Tersinkronisasi dengan akun @${analytics.profile.username || analytics.profile.userId}.`,
+      igUserId: analytics.profile.userId,
+    });
+
+    res.json({
+      analytics,
+      integration: getInstagramStatusForUser(uid),
+    });
+  } catch (err) {
+    const mapped = mapAIErrorMessage(err);
+    setInstagramTestStateForUser(uid, {
+      status: 'error',
+      message: mapped.message,
+    });
+    res.status(mapped.status).json({
+      error: mapped.message,
+      integration: getInstagramStatusForUser(uid),
+    });
   }
 });
 

@@ -7,6 +7,7 @@ import { Layout } from './components/Layout';
 import { DashboardView } from './components/DashboardView';
 import { BrandProductsView } from './components/BrandProductsView';
 import { ChannelAnalyzerView } from './components/ChannelAnalyzerView';
+import { IntegrasiPlatformView } from './components/IntegrasiPlatformView';
 import { ContentStudioView } from './components/ContentStudioView';
 import { AIAssistantView } from './components/AIAssistantView';
 import { ContentCalendarView } from './components/ContentCalendarView';
@@ -38,6 +39,8 @@ function MarketScaleWorkspace() {
         return <BrandProductsView />;
       case 'channels':
         return <ChannelAnalyzerView />;
+      case 'integrations':
+        return <IntegrasiPlatformView />;
       case 'studio':
       case 'ideas':
       case 'caption':

@@ -9,7 +9,6 @@ import {
   PlugZap,
   RefreshCw,
   RotateCcw,
-  Share2,
   ShieldCheck,
 } from 'lucide-react';
 import { useMarketScale } from '../context/MarketScaleContext';
@@ -35,7 +34,7 @@ interface TestResultState {
 }
 
 export function SettingsView() {
-  const { user, isDemoMode, resetDemoData, userProfile, aiUsage, channels, setActiveNav, notify } = useMarketScale();
+  const { user, isDemoMode, resetDemoData, userProfile, aiUsage, setActiveNav, notify } = useMarketScale();
 
   const [name, setName] = useState(userProfile?.name || user?.username || user?.displayName || '');
   const [aiState, setAiState] = useState<StoredAIConfigState>(() => loadStoredAIConfig(user?.uid));
@@ -690,23 +689,23 @@ export function SettingsView() {
         )}
       </section>
 
-      {/* Composio & Channel Integration Notice */}
+      {/* Official Platform Integrations Notice */}
       <section className="bg-white border border-[#DCE3EC] rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <h2 className="text-base font-bold text-[#1B2230] flex items-center gap-2">
-            <Share2 className="w-4 h-4 text-[#0C7D9B]" />
-            Integrasi Composio &amp; Channel YouTube / Instagram ({channels.length} Tersimpan)
+            <PlugZap className="w-4 h-4 text-[#0C7D9B]" />
+            Integrasi Platform (YouTube Data API &amp; Instagram Graph API)
           </h2>
           <p className="text-xs text-[#5A667A] leading-relaxed max-w-2xl">
-            Hubungkan akun YouTube, Instagram, Google Sheets, dan Notion via Composio atau analisis URL channel serta slide carousel Instagram untuk memperkaya generator AI.
+            Hubungkan YouTube Data API v3 dan Instagram Graph API resmi untuk memantau analitik subscriber, views, Shorts, followers, reach, engagement, dan performa postingan langsung di Dashboard.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setActiveNav('channels')}
+          onClick={() => setActiveNav('integrations')}
           className="inline-flex items-center px-4 py-2 rounded-lg bg-[#0C7D9B] hover:bg-[#09647D] text-white text-xs font-semibold shrink-0 self-start sm:self-center"
         >
-          Buka Channel &amp; Composio
+          Buka Integrasi Platform
         </button>
       </section>
 

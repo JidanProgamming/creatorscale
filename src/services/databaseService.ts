@@ -9,7 +9,9 @@ export type UserDataType =
   | 'calendar_item'
   | 'chat_session'
   | 'chat_message'
-  | 'social_channel';
+  | 'social_channel'
+  | 'youtube_analytics'
+  | 'instagram_analytics';
 
 export interface LocalUserRecord {
   id: string;

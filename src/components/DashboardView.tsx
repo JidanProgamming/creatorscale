@@ -22,6 +22,7 @@ import {
 import { useMarketScale } from '../context/MarketScaleContext';
 import { timestampToDate } from '../lib/exportUtils';
 import { StudioToolId } from '../types/marketscale';
+import { SocialAnalyticsSection } from './SocialAnalyticsSection';
 
 function getGreetingByHour(): string {
   const hour = new Date().getHours();
@@ -239,7 +240,7 @@ export function DashboardView() {
         </section>
       )}
 
-      {/* Channel Reference & Composio Banner */}
+      {/* Channel Reference & Official Platform Integrations Banner */}
       <section className="bg-white border border-[#DCE3EC] rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 rounded-lg bg-[#E6F6FA] text-[#0C7D9B] flex items-center justify-center shrink-0">
@@ -247,21 +248,30 @@ export function DashboardView() {
           </div>
           <div className="space-y-0.5">
             <h2 className="text-sm font-semibold text-[#1B2230]">
-              Analisis Channel YouTube &amp; Instagram + Integrasi Composio ({channels.length} Channel)
+              Analisis Channel YouTube &amp; Instagram ({channels.length} Channel Referensi)
             </h2>
             <p className="text-xs text-[#5A667A]">
-              Analisis niche, topik video, gaya bahasa, dan slide carousel Instagram dari URL atau hubungkan Composio untuk memandu seluruh generator AI.
+              Analisis niche, topik video, gaya bahasa, dan slide carousel Instagram dari URL atau pantau metrik langsung lewat YouTube Data API v3 &amp; Instagram Graph API.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveNav('channels')}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#09647D] bg-[#E6F6FA] hover:bg-[#0C7D9B] hover:text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          Kelola Channel &amp; Composio
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveNav('integrations')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#1B2230] bg-[#F4F7FA] hover:bg-slate-200/70 border border-[#DCE3EC] rounded-lg transition-colors whitespace-nowrap"
+          >
+            Integrasi Platform
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveNav('channels')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#09647D] bg-[#E6F6FA] hover:bg-[#0C7D9B] hover:text-white rounded-lg transition-colors whitespace-nowrap"
+          >
+            Kelola Analisis Channel
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </section>
 
       {/* KPI Row */}
@@ -427,6 +437,9 @@ export function DashboardView() {
           </div>
         </div>
       </section>
+
+      {/* Official YouTube Data API v3 & Instagram Graph API Dashboard Analytics */}
+      <SocialAnalyticsSection />
 
       {/* Content Inspiration */}
       <section className="space-y-3">
