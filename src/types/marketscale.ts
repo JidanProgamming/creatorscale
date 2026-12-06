@@ -351,6 +351,7 @@ export interface YouTubeIntegrationStatus {
   maskedKeyPreview: string;
   message: string;
   lastTestedAt?: string;
+  directBrowserMode?: boolean;
 }
 
 export interface InstagramIntegrationStatus {
@@ -361,6 +362,7 @@ export interface InstagramIntegrationStatus {
   maskedTokenPreview: string;
   message: string;
   lastTestedAt?: string;
+  directBrowserMode?: boolean;
 }
 
 export interface PlatformIntegrationStatusSummary {

@@ -95,14 +95,21 @@ function StatusBadge({ status }: { status: IntegrationConnectionStatus }) {
   );
 }
 
-function sourceLabel(source: YouTubeIntegrationStatus['source']): string {
+function sourceLabel(
+  source: YouTubeIntegrationStatus['source'],
+  directBrowserMode?: boolean
+): string {
   switch (source) {
     case 'user-saved':
-      return 'Kredensial Server Terenkripsi (Sesi Akun Anda)';
+      return directBrowserMode
+        ? 'Memori Sesi Browser (HTTPS Langsung)'
+        : 'Kredensial Server Terenkripsi (Sesi Akun Anda)';
     case 'server-env':
       return 'Environment Variable Server';
     default:
-      return 'Belum Dikonfigurasi';
+      return directBrowserMode
+        ? 'Mode Browser Langsung · Belum Dikonfigurasi'
+        : 'Belum Dikonfigurasi';
   }
 }
 
@@ -189,7 +196,9 @@ export function IntegrasiPlatformView() {
       setShowYtKey(false);
       setYtFeedback({
         type: 'success',
-        message: 'Konfigurasi YouTube Data API disimpan di server dengan aman (key disamarkan).',
+        message: nextStatus.directBrowserMode
+          ? 'Konfigurasi YouTube Data API disimpan dalam memori sesi browser (mode HTTPS langsung, key disamarkan).'
+          : 'Konfigurasi YouTube Data API disimpan di server dengan aman (key disamarkan).',
       });
       notify('Konfigurasi YouTube berhasil disimpan.', 'success');
     } catch (err) {
@@ -327,7 +336,9 @@ export function IntegrasiPlatformView() {
       setShowIgToken(false);
       setIgFeedback({
         type: 'success',
-        message: 'Konfigurasi Instagram Graph API disimpan di server dengan aman (token disamarkan).',
+        message: nextStatus.directBrowserMode
+          ? 'Konfigurasi Instagram Graph API disimpan dalam memori sesi browser (mode HTTPS langsung, token disamarkan).'
+          : 'Konfigurasi Instagram Graph API disimpan di server dengan aman (token disamarkan).',
       });
       notify('Konfigurasi Instagram berhasil disimpan.', 'success');
     } catch (err) {
@@ -471,7 +482,17 @@ export function IntegrasiPlatformView() {
         <div className="text-xs text-[#1B2230] space-y-1">
           <p className="font-semibold">Keamanan Kredensial &amp; Komunikasi API Resmi</p>
           <p className="text-[#5A667A] leading-relaxed">
-            Seluruh API Key YouTube dan Access Token Instagram diproses khusus melalui server proxy backend CreatorScale menggunakan HTTPS dan tidak pernah disimpan di browser (<span className="font-mono">localStorage</span> / <span className="font-mono">IndexedDB</span>) maupun ditampilkan ulang secara penuh. Hanya data analitik terstruktur yang disimpan per akun Anda.
+            {ytStatus.directBrowserMode || igStatus.directBrowserMode ? (
+              <>
+                Mode browser langsung aktif: permintaan dikirim lewat HTTPS resmi ke YouTube Data API v3 dan Instagram Graph API, sementara API Key &amp; Access Token hanya disimpan di memori sesi aktif (tidak pernah ditulis ke{' '}
+                <span className="font-mono">localStorage</span> / <span className="font-mono">IndexedDB</span>) dan otomatis terhapus saat keluar atau halaman dimuat ulang.
+              </>
+            ) : (
+              <>
+                Seluruh API Key YouTube dan Access Token Instagram diproses melalui server proxy backend CreatorScale menggunakan HTTPS dan tidak pernah disimpan di browser (
+                <span className="font-mono">localStorage</span> / <span className="font-mono">IndexedDB</span>) maupun ditampilkan ulang secara penuh. Hanya data analitik terstruktur yang disimpan per akun Anda.
+              </>
+            )}
           </p>
         </div>
       </section>
@@ -518,9 +539,11 @@ export function IntegrasiPlatformView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-[#1B2230] flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-[#0C7D9B]" />
-                Status Kredensial Server
+                {ytStatus.directBrowserMode ? 'Status Kredensial Sesi' : 'Status Kredensial Server'}
               </span>
-              <span className="text-[11px] text-[#5A667A]">{sourceLabel(ytStatus.source)}</span>
+              <span className="text-[11px] text-[#5A667A]">
+                {sourceLabel(ytStatus.source, ytStatus.directBrowserMode)}
+              </span>
             </div>
             <p className="text-[#5A667A]">{ytStatus.message}</p>
             {ytStatus.maskedKeyPreview && (
@@ -563,7 +586,9 @@ export function IntegrasiPlatformView() {
                 </button>
               </div>
               <p className="text-[11px] text-[#5A667A] mt-1">
-                Key otomatis dihapus dari kolom input setelah disimpan dan disimpan terenkripsi per sesi akun di server.
+                {ytStatus.directBrowserMode
+                  ? 'Key otomatis dihapus dari kolom input setelah disimpan dan dijaga di memori sesi aktif saja.'
+                  : 'Key otomatis dihapus dari kolom input setelah disimpan dan disimpan terenkripsi per sesi akun di server.'}
               </p>
             </div>
 
@@ -692,9 +717,11 @@ export function IntegrasiPlatformView() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-[#1B2230] flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-[#0C7D9B]" />
-                Status Kredensial Server
+                {igStatus.directBrowserMode ? 'Status Kredensial Sesi' : 'Status Kredensial Server'}
               </span>
-              <span className="text-[11px] text-[#5A667A]">{sourceLabel(igStatus.source)}</span>
+              <span className="text-[11px] text-[#5A667A]">
+                {sourceLabel(igStatus.source, igStatus.directBrowserMode)}
+              </span>
             </div>
             <p className="text-[#5A667A]">{igStatus.message}</p>
             {igStatus.maskedTokenPreview && (

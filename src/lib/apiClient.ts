@@ -18,6 +18,21 @@ import {
   YouTubeAnalyticsData,
   YouTubeIntegrationStatus,
 } from '../types/marketscale';
+import {
+  clearBrowserIntegrationVaults,
+  directDisconnectInstagram,
+  directDisconnectYouTube,
+  directGetAllPlatformStatuses,
+  directSaveInstagramConfig,
+  directSaveYouTubeConfig,
+  directSyncInstagramAnalytics,
+  directSyncYouTubeAnalytics,
+  directTestInstagramConnection,
+  directTestYouTubeConnection,
+  IntegrationApiError,
+} from './directPlatformClients';
+
+export { IntegrationApiError };
 
 export interface AIResponseEnvelope<T> {
   result: T;
@@ -33,12 +48,17 @@ export interface AIResponseEnvelope<T> {
 class LocalApiSessionError extends Error {
   backendUnavailable: boolean;
   status?: number;
+  noRetry?: boolean;
 
-  constructor(message: string, opts: { backendUnavailable: boolean; status?: number }) {
+  constructor(
+    message: string,
+    opts: { backendUnavailable: boolean; status?: number; noRetry?: boolean }
+  ) {
     super(message);
     this.name = 'LocalApiSessionError';
     this.backendUnavailable = opts.backendUnavailable;
     this.status = opts.status;
+    this.noRetry = opts.noRetry;
   }
 }
 
@@ -49,6 +69,7 @@ let cachedLocalToken: { baseUrl: string; uid: string; token: string; expiresAtMs
 export function clearApiClientTokenCache(): void {
   cachedDemoToken = null;
   cachedLocalToken = null;
+  clearBrowserIntegrationVaults();
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -117,7 +138,7 @@ async function fetchSessionToken(params: {
       if (res.status === 404 || res.status === 405 || res.status === 501 || looksLikeHtml) {
         throw new LocalApiSessionError(
           `Server API lokal tidak tersedia pada alamat ini (HTTP ${res.status}${looksLikeHtml ? ', halaman HTML diterima' : ''}).`,
-          { backendUnavailable: true, status: res.status }
+          { backendUnavailable: true, status: res.status, noRetry: true }
         );
       }
 
@@ -134,7 +155,7 @@ async function fetchSessionToken(params: {
     } catch (err) {
       if (err instanceof LocalApiSessionError) {
         lastError = err;
-        if (!err.backendUnavailable || attempt >= retryDelaysMs.length) {
+        if (!err.backendUnavailable || err.noRetry || attempt >= retryDelaysMs.length) {
           throw err;
         }
       } else {
@@ -780,22 +801,19 @@ export async function callAIEndpoint<T>(params: {
 }
 
 // ============================================================================
-// Official YouTube Data API v3 & Instagram Graph API (Server-Proxied Only)
+// Official YouTube Data API v3 & Instagram Graph API
+// (Uses server proxy when available; falls back to direct browser HTTPS
+// with strictly in-memory session credentials when deployed without /api server)
 // ============================================================================
 
-export class IntegrationApiError extends Error {
-  status?: number;
-  integration?: YouTubeIntegrationStatus | InstagramIntegrationStatus;
-
-  constructor(
-    message: string,
-    opts?: { status?: number; integration?: YouTubeIntegrationStatus | InstagramIntegrationStatus }
-  ) {
-    super(message);
-    this.name = 'IntegrationApiError';
-    this.status = opts?.status;
-    this.integration = opts?.integration;
+async function requireActiveLocalUid(): Promise<string> {
+  const session = await getActiveSession();
+  if (!session) {
+    throw new IntegrationApiError('Silakan masuk terlebih dahulu untuk mengelola integrasi.', {
+      status: 401,
+    });
   }
+  return session.userId;
 }
 
 async function integrationAuthorizedFetch(
@@ -820,11 +838,11 @@ async function integrationAuthorizedFetch(
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
   } catch (err) {
-    throw new IntegrationApiError(
+    throw new LocalApiSessionError(
       err instanceof Error
-        ? `Gagal terhubung ke server backend (${err.message}). Periksa koneksi internet Anda.`
-        : 'Gagal terhubung ke server backend. Periksa koneksi internet Anda.',
-      { status: 0 }
+        ? `Tidak dapat menghubungi server backend lokal (${err.message}).`
+        : 'Tidak dapat menghubungi server backend lokal.',
+      { backendUnavailable: true }
     );
   }
 
@@ -832,23 +850,38 @@ async function integrationAuthorizedFetch(
     const refreshedHeader = session.usingDemo
       ? `Demo ${await fetchDemoToken(true)}`
       : `Bearer ${await fetchLocalApiToken(session.activeUid, true)}`;
-    res = await fetch(endpoint, {
-      method: options.method,
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: refreshedHeader,
-      },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-    });
+    try {
+      res = await fetch(endpoint, {
+        method: options.method,
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: refreshedHeader,
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      });
+    } catch (err) {
+      throw new LocalApiSessionError(
+        err instanceof Error
+          ? `Tidak dapat menghubungi server backend lokal (${err.message}).`
+          : 'Tidak dapat menghubungi server backend lokal.',
+        { backendUnavailable: true }
+      );
+    }
   }
 
   const { json, looksLikeHtml } = await readResponsePayload(res);
-  if (res.status === 404 && looksLikeHtml) {
-    throw new IntegrationApiError(
-      'Server backend API (/api/integrations) tidak tersedia pada alamat ini.',
-      { status: 404 }
+  if (res.status === 404 || res.status === 405 || res.status === 501 || looksLikeHtml) {
+    throw new LocalApiSessionError(
+      `Endpoint ${endpoint} tidak tersedia pada alamat ini (HTTP ${res.status}).`,
+      { backendUnavailable: true, status: res.status }
+    );
+  }
+  if (!json && (res.status === 502 || res.status === 503 || res.status === 504)) {
+    throw new LocalApiSessionError(
+      `Server backend API sementara tidak tersedia (HTTP ${res.status}).`,
+      { backendUnavailable: true, status: res.status }
     );
   }
 
@@ -872,30 +905,46 @@ function extractIntegrationError(
 }
 
 export async function fetchIntegrationsStatus(): Promise<PlatformIntegrationStatusSummary> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/status', {
-    method: 'GET',
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Gagal memuat status integrasi platform');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/status', {
+      method: 'GET',
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Gagal memuat status integrasi platform');
+    }
+    return json as unknown as PlatformIntegrationStatusSummary;
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return directGetAllPlatformStatuses(uid);
+    }
+    throw err;
   }
-  return json as unknown as PlatformIntegrationStatusSummary;
 }
 
 export async function saveYouTubeConfig(params: {
   apiKey?: string;
   channelId?: string;
 }): Promise<YouTubeIntegrationStatus> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/config', {
-    method: 'POST',
-    body: {
-      apiKey: params.apiKey,
-      channelId: params.channelId,
-    },
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Gagal menyimpan konfigurasi YouTube');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/config', {
+      method: 'POST',
+      body: {
+        apiKey: params.apiKey,
+        channelId: params.channelId,
+      },
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Gagal menyimpan konfigurasi YouTube');
+    }
+    return json as unknown as YouTubeIntegrationStatus;
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return directSaveYouTubeConfig(uid, params);
+    }
+    throw err;
   }
-  return json as unknown as YouTubeIntegrationStatus;
 }
 
 export async function testYouTubeConnection(params?: {
@@ -906,32 +955,48 @@ export async function testYouTubeConnection(params?: {
   integration: YouTubeIntegrationStatus;
   channelPreview?: { channelId: string; channelName: string };
 }> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/test', {
-    method: 'POST',
-    body: {
-      apiKey: params?.apiKey,
-      channelId: params?.channelId,
-    },
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Uji koneksi YouTube Data API gagal');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/test', {
+      method: 'POST',
+      body: {
+        apiKey: params?.apiKey,
+        channelId: params?.channelId,
+      },
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Uji koneksi YouTube Data API gagal');
+    }
+    return json as unknown as {
+      ok: boolean;
+      integration: YouTubeIntegrationStatus;
+      channelPreview?: { channelId: string; channelName: string };
+    };
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return await directTestYouTubeConnection(uid, params);
+    }
+    throw err;
   }
-  return json as unknown as {
-    ok: boolean;
-    integration: YouTubeIntegrationStatus;
-    channelPreview?: { channelId: string; channelName: string };
-  };
 }
 
 export async function disconnectYouTubeIntegration(): Promise<YouTubeIntegrationStatus> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/disconnect', {
-    method: 'POST',
-    body: {},
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Gagal memutus koneksi YouTube');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/disconnect', {
+      method: 'POST',
+      body: {},
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Gagal memutus koneksi YouTube');
+    }
+    return json as unknown as YouTubeIntegrationStatus;
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return directDisconnectYouTube(uid);
+    }
+    throw err;
   }
-  return json as unknown as YouTubeIntegrationStatus;
 }
 
 export async function syncYouTubeAnalytics(params?: {
@@ -941,37 +1006,53 @@ export async function syncYouTubeAnalytics(params?: {
   analytics: YouTubeAnalyticsData;
   integration: YouTubeIntegrationStatus;
 }> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/sync', {
-    method: 'POST',
-    body: {
-      channelId: params?.channelId,
-      maxVideos: params?.maxVideos ?? 24,
-    },
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Gagal menyinkronkan analitik YouTube');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/youtube/sync', {
+      method: 'POST',
+      body: {
+        channelId: params?.channelId,
+        maxVideos: params?.maxVideos ?? 24,
+      },
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Gagal menyinkronkan analitik YouTube');
+    }
+    return json as unknown as {
+      analytics: YouTubeAnalyticsData;
+      integration: YouTubeIntegrationStatus;
+    };
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return await directSyncYouTubeAnalytics(uid, params);
+    }
+    throw err;
   }
-  return json as unknown as {
-    analytics: YouTubeAnalyticsData;
-    integration: YouTubeIntegrationStatus;
-  };
 }
 
 export async function saveInstagramConfig(params: {
   accessToken?: string;
   igUserId?: string;
 }): Promise<InstagramIntegrationStatus> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/config', {
-    method: 'POST',
-    body: {
-      accessToken: params.accessToken,
-      igUserId: params.igUserId,
-    },
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Gagal menyimpan konfigurasi Instagram');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/config', {
+      method: 'POST',
+      body: {
+        accessToken: params.accessToken,
+        igUserId: params.igUserId,
+      },
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Gagal menyimpan konfigurasi Instagram');
+    }
+    return json as unknown as InstagramIntegrationStatus;
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return directSaveInstagramConfig(uid, params);
+    }
+    throw err;
   }
-  return json as unknown as InstagramIntegrationStatus;
 }
 
 export async function testInstagramConnection(params?: {
@@ -982,32 +1063,48 @@ export async function testInstagramConnection(params?: {
   integration: InstagramIntegrationStatus;
   profilePreview?: { username: string; name: string; igUserId: string };
 }> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/test', {
-    method: 'POST',
-    body: {
-      accessToken: params?.accessToken,
-      igUserId: params?.igUserId,
-    },
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Uji koneksi Instagram Graph API gagal');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/test', {
+      method: 'POST',
+      body: {
+        accessToken: params?.accessToken,
+        igUserId: params?.igUserId,
+      },
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Uji koneksi Instagram Graph API gagal');
+    }
+    return json as unknown as {
+      ok: boolean;
+      integration: InstagramIntegrationStatus;
+      profilePreview?: { username: string; name: string; igUserId: string };
+    };
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return await directTestInstagramConnection(uid, params);
+    }
+    throw err;
   }
-  return json as unknown as {
-    ok: boolean;
-    integration: InstagramIntegrationStatus;
-    profilePreview?: { username: string; name: string; igUserId: string };
-  };
 }
 
 export async function disconnectInstagramIntegration(): Promise<InstagramIntegrationStatus> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/disconnect', {
-    method: 'POST',
-    body: {},
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Gagal memutus koneksi Instagram');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/disconnect', {
+      method: 'POST',
+      body: {},
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Gagal memutus koneksi Instagram');
+    }
+    return json as unknown as InstagramIntegrationStatus;
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return directDisconnectInstagram(uid);
+    }
+    throw err;
   }
-  return json as unknown as InstagramIntegrationStatus;
 }
 
 export async function syncInstagramAnalytics(params?: {
@@ -1016,17 +1113,25 @@ export async function syncInstagramAnalytics(params?: {
   analytics: InstagramAnalyticsData;
   integration: InstagramIntegrationStatus;
 }> {
-  const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/sync', {
-    method: 'POST',
-    body: {
-      days: params?.days ?? 30,
-    },
-  });
-  if (!res.ok) {
-    throw extractIntegrationError(json, res.status, 'Gagal menyinkronkan analitik Instagram');
+  try {
+    const { res, json } = await integrationAuthorizedFetch('/api/integrations/instagram/sync', {
+      method: 'POST',
+      body: {
+        days: params?.days ?? 30,
+      },
+    });
+    if (!res.ok) {
+      throw extractIntegrationError(json, res.status, 'Gagal menyinkronkan analitik Instagram');
+    }
+    return json as unknown as {
+      analytics: InstagramAnalyticsData;
+      integration: InstagramIntegrationStatus;
+    };
+  } catch (err) {
+    if (err instanceof LocalApiSessionError && err.backendUnavailable) {
+      const uid = await requireActiveLocalUid();
+      return await directSyncInstagramAnalytics(uid, params);
+    }
+    throw err;
   }
-  return json as unknown as {
-    analytics: InstagramAnalyticsData;
-    integration: InstagramIntegrationStatus;
-  };
 }
